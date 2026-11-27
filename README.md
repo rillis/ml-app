@@ -39,6 +39,12 @@ A API do ML só devolve os pedidos dos últimos 12 meses, então o módulo guard
 
 O botão **Atualizar** busca no ML só o que mudou desde a última cópia (`order.date_last_updated`, com 1 h de folga) e grava por cima, pelo id do pedido. Assim entram as vendas novas e as antigas que foram canceladas ou mudaram de status. Com o banco vazio, ele faz a carga a partir de `VENDAS_INICIO` (padrão `2025-12-01`).
 
+O cron do host roda o mesmo Atualizar todo dia às 23:55 (vendas, estoque Full e anúncios extintos). Assim a foto do estoque Full fecha todos os dias com o estoque do fim do dia, mesmo sem abrir a tela. Se o botão estiver rodando na mesma hora, uma das duas atualizações para com "Já existe uma atualização em andamento".
+
+```
+55 23 * * * docker exec ml-app php /var/www/html/src/vendas/sync.php >> /home/rillis/docker/ml-app/logs/vendas.log 2>&1
+```
+
 Na comparação por dias úteis, a comparação começa no mesmo dia do período anterior e vai até juntar a mesma quantidade de dias úteis do período atual (até hoje). Fins de semana e os feriados da tabela `ml_boletos.feriados` não contam.
 
 **Projeção do mês atual:** média de três métodos, todos com os dias completos até ontem: perfil da semana (peso de cada dia nas 8 semanas antes do mês), ritmo dos últimos 28 dias e ritmo dos últimos 7 dias, os dois aplicados aos dias que faltam. Feriado conta como domingo. O que falta é dividido entre Full e normal pelo mix do mês até agora. A faixa (±) é o erro médio da média dos três métodos em fev–out/2026, em cada ponto do mês (`ERRO_PROJECAO` em `public/vendas/index.php`). Ela aparece na barra do mês em "Faturamento por mês" e como linha roxa no acumulado.
