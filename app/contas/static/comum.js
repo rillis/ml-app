@@ -46,13 +46,13 @@ const Contas = (() => {
     }
 
     async function api(action, corpo, parametros = {}) {
-        const consulta = new URLSearchParams({ action, ...parametros });
+        const consulta = new URLSearchParams(parametros);
         const opcoes = corpo === undefined ? { cache: 'no-store' } : {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(corpo),
         };
-        const resposta = await fetch('api.php?' + consulta, opcoes);
+        const resposta = await fetch('/contas/api/' + action + (consulta.toString() ? '?' + consulta : ''), opcoes);
         const dados = await resposta.json();
         if (dados.erro) throw new Error(dados.erro);
         return dados;

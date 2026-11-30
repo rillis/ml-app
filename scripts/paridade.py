@@ -55,12 +55,14 @@ def _logs(d):
 
 
 CASOS = {
-    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos, resumo da home, Projeção, Full e Férias já saíram)
-    'dash': [
-        ('banco', '/dash/api.php?r=banco', '/dash/api/banco', _sem_hora_saude),
-        ('fila', '/dash/api.php?r=fila', '/dash/api/fila', _html_fila),
-        ('logs', '/dash/api.php?r=logs', '/dash/api/logs', _logs),
-        ('ml', '/dash/api.php?r=ml&forcar=1', '/dash/api/ml?forcar=1', _sem_quando),
+    # Abas já trocadas saem daqui junto com o PHP delas (todas as outras abas já saíram)
+    'contas': [
+        ('mes', '/contas/api.php?action=mes', '/contas/api/mes', None),
+        ('mes anterior', '/contas/api.php?action=mes&mes=2026-10', '/contas/api/mes?mes=2026-10', None),
+        ('contas', '/contas/api.php?action=contas', '/contas/api/contas', None),
+        ('parcelamentos', '/contas/api.php?action=parcelamentos', '/contas/api/parcelamentos', None),
+        ('assinaturas', '/contas/api.php?action=assinaturas', '/contas/api/assinaturas', None),
+        ('insights', '/contas/api.php?action=insights', '/contas/api/insights', None),
     ],
 }
 

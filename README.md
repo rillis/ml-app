@@ -11,9 +11,9 @@ O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, sã
 | Container | O que roda | Rede |
 |---|---|---|
 | `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | porta do painel publicada |
-| `ml-app-php` | Apache + PHP 8.2 com a aba que ainda não foi migrada (Contas) | só a rede interna do compose |
+| `ml-app-php` | Apache + PHP 8.2, já sem nenhuma aba (sai na última etapa da migração) | só a rede interna do compose |
 
-- O Flask atende todas as requisições. Todas as abas são dele, menos as Contas, que ele repassa ao PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O Flask atende todas as requisições. Todas as abas são dele. O que ele não conhece ainda vai para o PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
 - O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
 - A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
 - `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
@@ -36,7 +36,7 @@ A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**,
 | `/ferias/` | Flask | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
 | `/boletos/` | Flask | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável e insights (`/boletos/insights/`) | `ml_boletos` |
 | `/estoque/` | Flask | Estoque local por SKU, com histórico. As sugestões do campo SKU vêm de `app/estoque/skus.csv`. As Etiquetas dão baixa pela mesma API | `ml_estoque` |
-| `/contas/` | PHP | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
+| `/contas/` | Flask | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
 | `/home/resumo.php` | Flask | JSON para os cards da homepage do servidor: boletos por nível, mês das contas salvo e vendas de hoje e do mês | `ml_boletos`, `contas_pessoais`, `ml_vendas` |
 | `/saude` | Flask | Saúde do site, do worker e do PHP (usada pela home e pelo healthcheck) | — |
 
@@ -245,9 +245,9 @@ docker exec ml-app python -m app.boletos.alerta --dry-run --lembrete
 
 ## Contas (`/contas/`)
 
-**Faturas de cartão em PDF:** contas marcadas como cartão em **Gerenciar contas** ganham um botão 📄. O PDF é lido no navegador (`php/public/contas/fatura-pdf.js`), preenche o valor da fatura e lista as compras parceladas para revisão, com apelido opcional. Bancos com leitor: Nubank, PicPay, Original e Itaú. Banco novo é uma entrada em `BANCOS` no `fatura-pdf.js` e o id em `CONTAS_CARTOES` no `api.php`. A compra é reconhecida de um mês para o outro por cartão + descrição + número de parcelas + mês da 1ª parcela.
+**Faturas de cartão em PDF:** contas marcadas como cartão em **Gerenciar contas** ganham um botão 📄. O PDF é lido no navegador (`app/contas/static/fatura-pdf.js`, com o pdf.js dos Boletos), preenche o valor da fatura e lista as compras parceladas para revisão, com apelido opcional. Bancos com leitor: Nubank, PicPay, Original e Itaú. Banco novo é uma entrada em `BANCOS` no `fatura-pdf.js` e o id em `CARTOES` no `app/contas/rotas.py`. A compra é reconhecida de um mês para o outro por cartão + descrição + número de parcelas + mês da 1ª parcela.
 
-**Assinaturas:** a mesma leitura marca como assinatura os lançamentos que batem com `php/public/contas/assinaturas-conhecidas.js` (Netflix, Spotify, Amazon Prime etc.). Nas faturas seguintes, a cobrança é ligada à assinatura pela descrição e pelo valor. Se só a descrição bater, o valor novo aparece como mudança de preço. Assinatura que não vem na última fatura do cartão aparece como "cancelada?".
+**Assinaturas:** a mesma leitura marca como assinatura os lançamentos que batem com `app/contas/static/assinaturas-conhecidas.js` (Netflix, Spotify, Amazon Prime etc.). Nas faturas seguintes, a cobrança é ligada à assinatura pela descrição e pelo valor. Se só a descrição bater, o valor novo aparece como mudança de preço. Assinatura que não vem na última fatura do cartão aparece como "cancelada?".
 
 ```bash
 mysql contas_pessoais < sql/migracoes/2026-11-16-faturas-pdf.sql
@@ -273,6 +273,7 @@ app/                  Flask e worker (Python)
 ├── web.py            site: abas em Flask, repasse ao PHP, /saude
 ├── worker.py         lotes e alerta das etiquetas, agendador
 ├── config.py         configuração geral
+├── contas/           aba Contas (pessoal): mês, faturas, parcelas, assinaturas, cadastro e insights
 ├── dash/             aba Dash: blocos do banco e do ML, fila e logs do ml-jrf
 ├── db.py             conexão com o MySQL
 ├── ml.py             cliente da API do Mercado Livre (token do ml-tokens)
@@ -350,4 +351,4 @@ docker compose build app
 docker compose run --rm --no-deps -p <porta livre>:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 ```
 
-Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção (com a cópia do ML), Full, Férias e Dash. Falta Contas; depois sai o container do PHP.
+Todas as abas já estão no Flask. Falta só tirar o container do PHP e juntar tudo num container.

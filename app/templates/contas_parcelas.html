@@ -1,21 +1,8 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$paginaContas = 'parcelas';
-$classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Parcelas - Contas</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Parcelas - Contas{% endblock %}
+{% block conteudo %}
     <div class="max-w-3xl mx-auto">
-        <?php require __DIR__ . '/../../src/contas/cabecalho.php'; ?>
+        {% include '_contas_cabecalho.html' %}
 
         <div id="semDados" class="hidden bg-gray-800 border border-gray-700 rounded-xl p-8 text-center">
             <p class="text-gray-300 mb-2">Nenhuma compra parcelada registrada ainda.</p>
@@ -24,7 +11,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
         </div>
 
         <div id="conteudo" class="hidden">
-            <section class="<?= $classeCartao ?>">
+            <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
                 <h2 class="text-lg font-semibold text-gray-200 mb-1">Próximas faturas</h2>
                 <p class="text-xs text-gray-500 mb-4">Soma das parcelas já conhecidas em cada mês, pelo último valor lido de cada compra.</p>
                 <div class="overflow-x-auto">
@@ -37,15 +24,15 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
 
             <div id="andamento"></div>
 
-            <details id="blocoQuitadas" class="<?= $classeCartao ?>">
+            <details id="blocoQuitadas" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
                 <summary id="tituloQuitadas" class="cursor-pointer font-semibold text-gray-300 select-none"></summary>
                 <div id="quitadas" class="mt-4 space-y-2"></div>
             </details>
         </div>
     </div>
-
-    <script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
-    <script src="comum.js?v=<?= filemtime(__DIR__ . '/comum.js') ?>"></script>
+{% endblock %}
+{% block scripts %}
+    <script src="/contas/comum.js?v={{ versao_contas('comum.js') }}"></script>
     <script>
     const MESES_PROJECAO = 6;
     let compras = [];
@@ -166,5 +153,4 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
 
     carregar();
     </script>
-</body>
-</html>
+{% endblock %}

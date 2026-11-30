@@ -1,20 +1,8 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$paginaContas = 'mes';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contas Pessoais</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Contas Pessoais{% endblock %}
+{% block conteudo %}
     <div class="max-w-3xl mx-auto">
-        <?php require __DIR__ . '/../../src/contas/cabecalho.php'; ?>
+        {% include '_contas_cabecalho.html' %}
 
         <div class="flex items-center justify-between gap-3 mb-6">
             <button id="mesAnterior" type="button" aria-label="Mês anterior" class="h-11 w-11 rounded-xl bg-gray-800 border border-gray-700 hover:border-blue-500 text-xl transition-colors">‹</button>
@@ -27,7 +15,7 @@ $paginaContas = 'mes';
 
         <div id="semContas" class="hidden bg-gray-800 border border-gray-700 rounded-xl p-8 text-center">
             <p class="text-gray-300 mb-4">Você ainda não cadastrou nenhuma conta.</p>
-            <a href="cadastro.php" class="inline-block bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2.5 px-6 rounded-xl transition-colors">Cadastrar contas</a>
+            <a href="/contas/cadastro/" class="inline-block bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2.5 px-6 rounded-xl transition-colors">Cadastrar contas</a>
         </div>
 
         <div id="listaContas" class="space-y-3 mb-6"></div>
@@ -85,11 +73,11 @@ $paginaContas = 'mes';
             </div>
         </div>
     </div>
-
-    <script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
-    <script src="comum.js?v=<?= filemtime(__DIR__ . '/comum.js') ?>"></script>
-    <script src="fatura-pdf.js?v=<?= filemtime(__DIR__ . '/fatura-pdf.js') ?>"></script>
-    <script src="assinaturas-conhecidas.js?v=<?= filemtime(__DIR__ . '/assinaturas-conhecidas.js') ?>"></script>
+{% endblock %}
+{% block scripts %}
+    <script src="/contas/comum.js?v={{ versao_contas('comum.js') }}"></script>
+    <script src="/contas/fatura-pdf.js?v={{ versao_contas('fatura-pdf.js') }}"></script>
+    <script src="/contas/assinaturas-conhecidas.js?v={{ versao_contas('assinaturas-conhecidas.js') }}"></script>
     <script>
     const parametroMes = new URLSearchParams(location.search).get('mes');
     let estado = null;
@@ -578,5 +566,4 @@ $paginaContas = 'mes';
 
     carregarMes(/^\d{4}-(0[1-9]|1[0-2])$/.test(parametroMes || '') ? parametroMes : Contas.mesAtual(), false);
     </script>
-</body>
-</html>
+{% endblock %}

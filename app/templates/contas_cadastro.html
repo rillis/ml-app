@@ -1,21 +1,8 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$paginaContas = 'cadastro';
-$classeCampo = 'w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gerenciar Contas</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Gerenciar Contas{% endblock %}
+{% block conteudo %}
     <div class="max-w-3xl mx-auto">
-        <?php require __DIR__ . '/../../src/contas/cabecalho.php'; ?>
+        {% include '_contas_cabecalho.html' %}
 
         <form id="formConta" class="bg-gray-800 border border-gray-700 rounded-xl p-6 mb-8">
             <h2 id="tituloForm" class="text-xl font-semibold text-gray-200 mb-4">Nova conta</h2>
@@ -23,20 +10,20 @@ $classeCampo = 'w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gr
             <div class="grid grid-cols-1 sm:grid-cols-6 gap-4">
                 <div class="sm:col-span-3">
                     <label for="nome" class="block text-sm font-medium text-gray-400 mb-1">Nome</label>
-                    <input id="nome" required maxlength="100" autocomplete="off" placeholder="Ex.: Luz" class="<?= $classeCampo ?>">
+                    <input id="nome" required maxlength="100" autocomplete="off" placeholder="Ex.: Luz" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                 </div>
                 <div class="sm:col-span-2">
                     <label for="categoria" class="block text-sm font-medium text-gray-400 mb-1">Categoria (opcional)</label>
-                    <input id="categoria" list="listaCategorias" maxlength="60" autocomplete="off" placeholder="Ex.: Casa" class="<?= $classeCampo ?>">
+                    <input id="categoria" list="listaCategorias" maxlength="60" autocomplete="off" placeholder="Ex.: Casa" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                     <datalist id="listaCategorias"></datalist>
                 </div>
                 <div>
                     <label for="dia" class="block text-sm font-medium text-gray-400 mb-1">Dia (opcional)</label>
-                    <input id="dia" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="10" class="<?= $classeCampo ?>">
+                    <input id="dia" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="10" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                 </div>
                 <div class="sm:col-span-3">
                     <label for="cartao" class="block text-sm font-medium text-gray-400 mb-1">Fatura em PDF (cartão)</label>
-                    <select id="cartao" class="<?= $classeCampo ?>">
+                    <select id="cartao" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                         <option value="">Não é cartão</option>
                     </select>
                 </div>
@@ -50,10 +37,10 @@ $classeCampo = 'w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gr
         <p id="semContas" class="hidden text-center text-gray-400 py-6">Nenhuma conta cadastrada ainda.</p>
         <div id="lista" class="space-y-3"></div>
     </div>
-
-    <script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
-    <script src="comum.js?v=<?= filemtime(__DIR__ . '/comum.js') ?>"></script>
-    <script src="fatura-pdf.js?v=<?= filemtime(__DIR__ . '/fatura-pdf.js') ?>"></script>
+{% endblock %}
+{% block scripts %}
+    <script src="/contas/comum.js?v={{ versao_contas('comum.js') }}"></script>
+    <script src="/contas/fatura-pdf.js?v={{ versao_contas('fatura-pdf.js') }}"></script>
     <script>
     let contas = [];
     const campo = id => document.getElementById(id);
@@ -159,5 +146,4 @@ $classeCampo = 'w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-gr
 
     carregar();
     </script>
-</body>
-</html>
+{% endblock %}
