@@ -4,7 +4,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from app import boletos, worker
+from app import worker
+from app.boletos import alerta as boletos
 
 FUSO = ZoneInfo('America/Sao_Paulo')
 

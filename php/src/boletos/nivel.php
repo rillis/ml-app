@@ -1,5 +1,5 @@
 <?php
-// Níveis de alerta dos boletos. A mesma regra está em alerta/main.py (aviso do Discord):
+// Níveis de alerta dos boletos, para a Dash (ainda em PHP). A mesma regra está em app/boletos/regras.py:
 // mudou aqui, mude lá também.
 //   critico  vencido (agendado ou não)
 //   urgente  não agendado, vence em 0 a 3 dias

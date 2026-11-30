@@ -1,15 +1,6 @@
-<?php require __DIR__ . '/../../src/auth.php'; ?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Insights - Boletos</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Insights - Boletos{% endblock %}
+{% block conteudo %}
     <div class="max-w-7xl mx-auto">
         
         <header class="mb-8 flex justify-between items-end border-b border-gray-700 pb-4">
@@ -19,7 +10,7 @@
                     <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-blue-400">Insights</span>
                 </h1>
             </div>
-            <a href="index.php" class="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 font-semibold py-2.5 px-6 rounded-xl transition-all shadow-lg flex items-center gap-2">
+            <a href="/boletos/" class="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 font-semibold py-2.5 px-6 rounded-xl transition-all shadow-lg flex items-center gap-2">
                 ⬅️ Voltar aos Boletos
             </a>
         </header>
@@ -121,7 +112,7 @@
     };
 
     function carregarDados() {
-        fetch('api.php?action=listar')
+        fetch('/boletos/api/listar')
             .then(r => r.json())
             .then(dados => {
                 boletos = dados;
@@ -264,5 +255,4 @@
         }).join('');
     }
     </script>
-</body>
-</html>
+{% endblock %}

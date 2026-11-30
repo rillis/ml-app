@@ -13,7 +13,7 @@ O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, sã
 | `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | 51014 |
 | `ml-app-php` | Apache + PHP 8.2 com as abas que ainda não foram migradas | só interna |
 
-- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas e Estoque) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão `http://php`) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque e Boletos) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão `http://php`) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
 - O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
 - A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
 - `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
@@ -33,10 +33,10 @@ A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**,
 | `/etiquetas/` | Flask | Vendas aguardando NF ou prontas para imprimir. Processa em lote: NF-e, DANFEs, etiquetas e mensagem para o fornecedor | `ml_estoque` (só leitura) |
 | `/full/` | PHP | Estoque dos anúncios no Full e sugestão de envio | `ml_vendas`, `ml_estoque` |
 | `/ferias/` | PHP | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
-| `/boletos/` | PHP | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável | `ml_boletos` |
+| `/boletos/` | Flask | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável e insights (`/boletos/insights/`) | `ml_boletos` |
 | `/estoque/` | Flask | Estoque local por SKU, com histórico. As sugestões do campo SKU vêm de `app/estoque/skus.csv`. As Etiquetas dão baixa pela mesma API | `ml_estoque` |
 | `/contas/` | PHP | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
-| `/home/resumo.php` | PHP | JSON para os cards da home (home.rillis.com.br) | `ml_boletos`, `contas_pessoais` |
+| `/home/resumo.php` | Flask | JSON para os cards da home (home.rillis.com.br): boletos por nível, mês das contas salvo e vendas de hoje e do mês | `ml_boletos`, `contas_pessoais`, `ml_vendas` |
 | `/saude` | Flask | Saúde do site, do worker e do PHP (usada pela home e pelo healthcheck) | — |
 
 Endereços antigos da Margem (`/margem/#clonar` e `/margem/#mudanca`) levam para as abas novas.
@@ -222,7 +222,7 @@ O estado do lote fica em `data/etiquetas/estado/`. Se o container reiniciar, o l
 
 ### Níveis de alerta
 
-A regra fica em `php/src/boletos/nivel.php` (tabela e Dash) e é repetida em `app/boletos.py` (Discord). Mudou num, mude no outro.
+A regra fica em `app/boletos/regras.py` (tela, home e Discord). A Dash, ainda em PHP, usa a cópia em `php/src/boletos/nivel.php` e `vencimento.php` até ser migrada: mudou num, mude no outro.
 
 | Nível | Quando | Cor |
 |---|---|---|
@@ -238,8 +238,8 @@ Os dias contam a partir do vencimento real (ajustado a fim de semana e feriado),
 O agendador do worker manda o aviso às **08:00** e, às **14:00**, um lembrete que só sai se ainda houver boleto Crítico. É um embed por nível, na cor dele, com menção em cascata: o pior nível do dia marca o cargo dele e os cargos dos níveis abaixo. Se o container estiver parado na hora, o aviso sai quando ele voltar, até 2 horas depois. O que já rodou no dia fica em `data/agendador.json`.
 
 ```bash
-docker exec ml-app python -m app.boletos --dry-run              # mostra o payload sem enviar
-docker exec ml-app python -m app.boletos --dry-run --lembrete
+docker exec ml-app python -m app.boletos.alerta --dry-run              # mostra o payload sem enviar
+docker exec ml-app python -m app.boletos.alerta --dry-run --lembrete
 ```
 
 ## Contas (`/contas/`)
@@ -257,7 +257,7 @@ mysql contas_pessoais < sql/migracoes/2026-11-18-assinaturas.sql
 
 | Quando | O quê | Onde |
 |---|---|---|
-| 08:00 e 14:00 | Aviso dos boletos no Discord | agendador do worker (`app/worker.py`) |
+| 08:00 e 14:00 | Aviso dos boletos no Discord (`app/boletos/alerta.py`) | agendador do worker (`app/worker.py`) |
 | a cada 10 min (dias úteis, na janela) | Alerta de etiquetas pendentes | worker |
 | a cada hora | Limpeza do histórico das etiquetas | worker |
 | minuto 5 de cada hora | Rodada das Férias | cron do host |
@@ -276,10 +276,10 @@ Cron do host (Férias e Projeção continuam em PHP até a migração dessas aba
 app/                  Flask e worker (Python)
 ├── web.py            site: abas em Flask, repasse ao PHP, /saude
 ├── worker.py         lotes e alerta das etiquetas, agendador
-├── boletos.py        aviso dos boletos no Discord
 ├── config.py         configuração geral
 ├── db.py             conexão com o MySQL
 ├── menu.json         barra do topo (Flask e PHP)
+├── boletos/          aba Boletos, resumo da home, regras dos níveis e aviso no Discord
 ├── estoque/          aba Estoque
 ├── etiquetas/        aba Etiquetas: rotas, lote, PDFs, mensagem, alerta
 ├── ferramentas/      Margem, Clonar e Mudança: rotas, tarefas e os módulos de cada uma
@@ -336,7 +336,7 @@ Os testes usam uma pasta de dados temporária, não chamam o ML nem o Discord e 
 Uma aba por vez, mantendo o formato das respostas da API, para que a tela mude o mínimo. Antes de trocar uma aba, o `scripts/paridade.py` compara as leituras do PHP e do Flask (o PHP só existe na rede interna, então o script roda dentro do container):
 
 ```bash
-docker exec -i ml-app python - estoque < scripts/paridade.py
+docker exec -i ml-app python - <aba> < scripts/paridade.py
 ```
 
 Para testar uma aba nova sem trocar a de produção, suba um container temporário com a imagem nova:
@@ -346,4 +346,4 @@ docker compose build app
 docker compose run --rm --no-deps -p 51097:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 ```
 
-Já estão no Flask: Margem, Clonar, Mudança, Etiquetas e Estoque. Ordem das próximas: Boletos, Projeção com Full, Férias, Dash e Contas. No fim, sai o container do PHP.
+Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque e Boletos. Ordem das próximas: Projeção com Full, Férias, Dash e Contas. No fim, sai o container do PHP.

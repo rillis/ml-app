@@ -2,7 +2,7 @@
 
 Roda dentro do container ml-app, que alcança os dois (o PHP só existe na rede interna):
 
-    docker exec -i ml-app python - estoque < scripts/paridade.py
+    docker exec -i ml-app python - boletos < scripts/paridade.py
 
 Cada caso é (nome, URL no PHP, URL no Flask, ajuste). O ajuste normaliza diferenças esperadas
 (ex.: o PHP devolvia o SKU já escapado para HTML). Só GET: o que grava é testado no pytest.
@@ -27,9 +27,10 @@ def _sem_escape(dados):
 
 
 CASOS = {
-    'estoque': [
-        ('listar', '/estoque/api.php?action=listar', '/estoque/api/listar', _sem_escape),
-        ('historico', '/estoque/api.php?action=historico', '/estoque/api/historico', _sem_escape),
+    # Abas já trocadas saem daqui junto com o PHP delas (o Estoque era: listar e histórico, com _sem_escape)
+    'boletos': [
+        ('listar', '/boletos/api.php?action=listar', '/boletos/api/listar', None),
+        ('resumo da home', '/home/resumo.php', '/home/resumo.php', None),
     ],
 }
 

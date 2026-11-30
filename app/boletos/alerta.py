@@ -1,27 +1,22 @@
 """Aviso dos boletos no Discord, separado por nível de alerta.
 
 O agendador do worker roda às 08:00 (envio normal) e às 14:00 (lembrete: só envia se houver boleto Crítico).
-Para testar sem enviar:  python -m app.boletos --dry-run [--lembrete] [--limite 2]
+Para testar sem enviar:  python -m app.boletos.alerta --dry-run [--lembrete] [--limite 2]
 """
 
 import argparse
 import json
 import logging
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
-import pymysql
-import pymysql.cursors
 import requests
 
-from app import config
+from app import config, db
+from app.boletos import regras
 
-FUSO = ZoneInfo("America/Sao_Paulo")
 LINK_BOLETOS = config.PAINEL_URL + "/boletos/"
 log = logging.getLogger("boletos")
 
-# Níveis do mais grave para o menos grave. A regra é a mesma de
-# php/src/boletos/nivel.php (tabela e Dash): mudou lá, mude aqui também.
+# Níveis do mais grave para o menos grave. A regra fica em app/boletos/regras.py.
 # As cores são as do Tailwind usadas na tabela (red/orange/yellow-500).
 NIVEIS = [
     {
@@ -50,32 +45,17 @@ LIMITE_DESCRICAO = 1700
 
 
 def get_connection():
-    return pymysql.connect(host=config.DB_HOST, port=config.DB_PORT, user=config.DB_USER, password=config.DB_PASS,
-                           database="ml_boletos", charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor,
-                           connect_timeout=10)
+    return db._abrir("ml_boletos")
 
 
 def calcular_vencimento_real(data_base, feriados):
-    """Passa para o próximo dia útil se cair em fim de semana ou feriado."""
-    data_atual = data_base
-
-    while data_atual.weekday() >= 5 or data_atual in feriados:
-        data_atual += timedelta(days=1)
-
-    return data_atual
+    return regras.vencimento_real(data_base, feriados)
 
 
 def classificar(agendado, dias):
     """Nível de alerta de um boleto não pago (None = não vai para o Discord)."""
-    if dias < 0:
-        return "critico"
-    if not agendado and dias <= 3:
-        return "urgente"
-    if not agendado and dias <= 7:
-        return "atencao"
-    if agendado and dias == 0:
-        return "atencao"
-    return None
+    n = regras.nivel(False, agendado, dias)
+    return None if n == "ok" else n
 
 
 def buscar_dados():
@@ -210,7 +190,7 @@ def montar_payload(por_nivel, lembrete=False):
 
 
 def processar(lembrete=False, dry_run=False, limite=None):
-    hoje = datetime.now(FUSO).date()
+    hoje = regras.hoje()
 
     boletos, feriados = buscar_dados()
     if limite:

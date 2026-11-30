@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app import boletos, config
+from app import config
+from app.boletos import alerta as boletos
 from app.etiquetas import alerta, processamento
 from app.etiquetas import config as config_etiquetas
 from app.etiquetas.ml import MLClient

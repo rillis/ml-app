@@ -13,6 +13,7 @@ import requests
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 
 from app import config
+from app.boletos import rotas as boletos
 from app.estoque import rotas as estoque
 from app.etiquetas import rotas as etiquetas
 from app.ferramentas import rotas as ferramentas
@@ -60,6 +61,8 @@ def create_app():
     app.register_blueprint(ferramentas.criar_blueprint())
     app.register_blueprint(etiquetas.criar_blueprint())
     app.register_blueprint(estoque.criar_blueprint())
+    app.register_blueprint(boletos.criar_blueprint())
+    app.register_blueprint(boletos.criar_blueprint_home())
 
     @app.context_processor
     def _contexto():

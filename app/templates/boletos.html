@@ -1,18 +1,6 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-require __DIR__ . '/../../src/boletos/nivel.php';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Boletos</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Boletos{% endblock %}
+{% block conteudo %}
     <div class="max-w-7xl mx-auto">
         
         <header class="mb-8 flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-end border-b border-gray-700 pb-4">
@@ -24,7 +12,7 @@ require __DIR__ . '/../../src/boletos/nivel.php';
             </div>
             
             <div class="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:justify-end">
-                <a href="insights.php" class="justify-center whitespace-nowrap bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-emerald-500 text-gray-300 hover:text-emerald-400 font-semibold py-2.5 px-4 sm:px-6 rounded-xl transition-all shadow-lg flex items-center gap-2">
+                <a href="/boletos/insights/" class="justify-center whitespace-nowrap bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-emerald-500 text-gray-300 hover:text-emerald-400 font-semibold py-2.5 px-4 sm:px-6 rounded-xl transition-all shadow-lg flex items-center gap-2">
                     📊 Insights
                 </a>
                 <button onclick="abrirModal()" class="justify-center whitespace-nowrap bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2.5 px-4 sm:px-6 rounded-xl transition-colors shadow-lg flex items-center gap-2">
@@ -160,14 +148,14 @@ require __DIR__ . '/../../src/boletos/nivel.php';
         </div>
     </div>
 
-    <script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
+    
     <!-- A versão na URL evita que navegador ou Cloudflare sirvam uma cópia antiga do script. -->
-    <script src="boleto-pdf.js?v=<?= filemtime(__DIR__ . '/boleto-pdf.js') ?>"></script>
-    <script src="vendor/qrcode/qrcode.js?v=<?= filemtime(__DIR__ . '/vendor/qrcode/qrcode.js') ?>"></script>
+    <script src="/boletos/boleto-pdf.js?v={{ versao_boletos('boleto-pdf.js') }}"></script>
+    <script src="/boletos/vendor/qrcode/qrcode.js?v={{ versao_boletos('vendor/qrcode/qrcode.js') }}"></script>
     <script>
     let cacheBoletos = [];
-    // Níveis de alerta: a regra fica em src/boletos/nivel.php; a API já manda b.nivel e b.dias.
-    const NIVEIS = <?= json_encode(BOLETO_NIVEIS, JSON_UNESCAPED_UNICODE) ?>;
+    // Níveis de alerta: a regra fica em app/boletos/regras.py; a API já manda b.nivel e b.dias.
+    const NIVEIS = {{ niveis | tojson }};
     const NIVEIS_RESUMO = ['critico', 'urgente', 'atencao'];
     const EMOJI_NIVEL = { critico: '🔴', urgente: '🟠', atencao: '🟡' };
     let filtroNivel = null;
@@ -196,13 +184,13 @@ require __DIR__ . '/../../src/boletos/nivel.php';
     }
 
     function carregar() {
-        fetch('api.php?action=listar')
+        fetch('/boletos/api/listar')
             .then(r => r.json())
             .then(dados => {
                 cacheBoletos = dados;
                 renderizar();
                 atualizarAutocomplete();
-            }).catch(e => console.log('Aguardando api.php...'));
+            }).catch(e => console.log('Aguardando a API dos boletos...'));
     }
 
     function atualizarAutocomplete() {
@@ -621,7 +609,7 @@ require __DIR__ . '/../../src/boletos/nivel.php';
     }
 
     function enviarAcao(action, corpo) {
-        return fetch('api.php?action=' + action, {
+        return fetch('/boletos/api/' + action, {
             method: 'POST',
             body: JSON.stringify(corpo)
         }).then(r => r.json()).then(res => {
@@ -810,7 +798,7 @@ require __DIR__ . '/../../src/boletos/nivel.php';
         const btnSalvar = document.getElementById('btnSalvar');
         btnSalvar.disabled = true;
 
-        fetch('api.php?action=' + action, {
+        fetch('/boletos/api/' + action, {
             method: 'POST',
             body: JSON.stringify(payload)
         }).then(r => r.json()).then(res => {
@@ -834,5 +822,4 @@ require __DIR__ . '/../../src/boletos/nivel.php';
     configurarArrastar();
     carregar();
     </script>
-</body>
-</html>
+{% endblock %}
