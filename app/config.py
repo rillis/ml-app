@@ -32,3 +32,7 @@ BOLETOS_DISCORD_WEBHOOK = os.getenv('BOLETOS_DISCORD_WEBHOOK', '')
 BOLETOS_CARGO_CRITICO = os.getenv('BOLETOS_CARGO_CRITICO', '')
 BOLETOS_CARGO_URGENTE = os.getenv('BOLETOS_CARGO_URGENTE', '')
 BOLETOS_CARGO_ATENCAO = os.getenv('BOLETOS_CARGO_ATENCAO', '')
+
+# Férias: resumo de cada rodada no Discord e cargo marcado quando há falha
+FERIAS_DISCORD_WEBHOOK = os.getenv('FERIAS_DISCORD_WEBHOOK', '')
+FERIAS_DISCORD_MENCAO = os.getenv('FERIAS_DISCORD_MENCAO', '')

@@ -13,7 +13,7 @@ O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, sã
 | `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | porta do painel publicada |
 | `ml-app-php` | Apache + PHP 8.2 com as abas que ainda não foram migradas | só a rede interna do compose |
 
-- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção e Full) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção, Full e Férias) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
 - O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
 - A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
 - `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
@@ -33,7 +33,7 @@ A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**,
 | `/clonar/` | Flask | Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto, pela margem alvo | — |
 | `/etiquetas/` | Flask | Vendas aguardando NF ou prontas para imprimir. Processa em lote: NF-e, DANFEs, etiquetas e mensagem para o fornecedor | `ml_estoque` (só leitura) |
 | `/full/` | Flask | Estoque dos anúncios no Full e sugestão de envio | `ml_vendas`, `ml_estoque` |
-| `/ferias/` | PHP | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
+| `/ferias/` | Flask | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
 | `/boletos/` | Flask | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável e insights (`/boletos/insights/`) | `ml_boletos` |
 | `/estoque/` | Flask | Estoque local por SKU, com histórico. As sugestões do campo SKU vêm de `app/estoque/skus.csv`. As Etiquetas dão baixa pela mesma API | `ml_estoque` |
 | `/contas/` | PHP | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
@@ -103,10 +103,10 @@ O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba 
 - O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium). Produtos ligados a anúncio Full ou com Flex ficam de fora.
 - Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
 
-A rodada (`php/src/ferias/rodada.php`) roda de hora em hora pelo cron do host e só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`), e o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha.
+A rodada (`app/ferias/rodada.py`) roda de hora em hora pelo agendador do worker, no minuto 5, e só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela (ativar hoje, alterar, encerrar e rodar de novo) disparam a rodada num processo à parte, com a saída em `data/ferias.log`. Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`), e o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha.
 
 ```bash
-docker exec ml-app-php php /var/www/html/src/ferias/rodada.php --so=MLB123,MLB456 --hoje=2026-12-01   # teste sem gravar rodada nem avisar
+docker exec ml-app python -m app.ferias --so=MLB123,MLB456 --hoje=2026-12-01   # teste: grava o prazo só nesses anúncios, sem gravar rodada nem avisar
 mysql < sql/migracoes/2026-11-27-ferias.sql
 ```
 
@@ -261,14 +261,10 @@ mysql contas_pessoais < sql/migracoes/2026-11-18-assinaturas.sql
 | 08:00 e 14:00 | Aviso dos boletos no Discord (`app/boletos/alerta.py`) | agendador do worker (`app/worker.py`) |
 | a cada 10 min (dias úteis, na janela) | Alerta de etiquetas pendentes | worker |
 | a cada hora | Limpeza do histórico das etiquetas | worker |
-| minuto 5 de cada hora | Rodada das Férias | cron do host |
+| minuto 5 de cada hora | Rodada das Férias (`app/ferias/rodada.py`) | agendador do worker |
 | 23:55 | Cópia das vendas (pedidos, estoque Full e extintos) | agendador do worker |
 
-Cron do host (as Férias continuam em PHP até a migração dela):
-
-```
-5 * * * * docker exec ml-app-php php /var/www/html/src/ferias/rodada.php >> <pasta do ml-app>/logs/ferias.log 2>&1
-```
+Não há mais agendamentos do ml-app no cron do host: tudo roda no worker.
 
 ## Estrutura
 
@@ -284,6 +280,7 @@ app/                  Flask e worker (Python)
 ├── boletos/          aba Boletos, resumo da home, regras dos níveis e aviso no Discord
 ├── estoque/          aba Estoque
 ├── etiquetas/        aba Etiquetas: rotas, lote, PDFs, mensagem, alerta
+├── ferias/           aba Férias e a rodada do prazo
 ├── ferramentas/      Margem, Clonar e Mudança: rotas, tarefas e os módulos de cada uma
 ├── full/             aba Full
 ├── projecao/         aba Projeção
@@ -352,4 +349,4 @@ docker compose build app
 docker compose run --rm --no-deps -p <porta livre>:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 ```
 
-Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção (com a cópia do ML) e Full. Ordem das próximas: Férias, Dash e Contas. O `php/src/vendas` fica até as Férias e a Dash migrarem, porque elas ainda usam funções dele. No fim, sai o container do PHP.
+Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção (com a cópia do ML), Full e Férias. Ordem das próximas: Dash e Contas. O `php/src/vendas` fica até a Dash migrar, porque ela ainda usa funções dele. No fim, sai o container do PHP.

@@ -27,9 +27,9 @@ def _sem_escape(dados):
 
 
 CASOS = {
-    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos, resumo da home e Projeção já saíram)
-    'full': [
-        ('dados', '/full/api.php?action=dados', '/full/api/dados', None),
+    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos, resumo da home, Projeção e Full já saíram)
+    'ferias': [
+        ('estado', '/ferias/api.php?action=estado', '/ferias/api/estado', None),
     ],
 }
 

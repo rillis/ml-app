@@ -1,20 +1,6 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$classeCampo = 'bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500';
-$classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
-$classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Férias</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Férias{% endblock %}
+{% block conteudo %}
     <div class="max-w-5xl mx-auto">
 
         <header class="mb-6 flex flex-wrap justify-between items-end gap-4 border-b border-gray-700 pb-4">
@@ -28,14 +14,14 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
         <p class="text-xs text-gray-500 mb-6">Em vez de pausar os anúncios (modo férias do ML), coloca prazo de disponibilidade em todos os anúncios ativos e pausados que não são Full, com contagem regressiva: no dia do início o prazo é o total de dias até o dia final e cai 1 a cada meia-noite; no dia final o prazo é 1. No dia seguinte (a volta) o prazo sai e as férias terminam. O prazo vale para o produto: anúncios ligados (Clássico e Premium) mudam juntos. Produtos ligados a um anúncio Full ou com Flex ficam de fora. Se um produto já tinha prazo maior, ele é mantido e volta ao original no fim. Anúncios novos entram na rodada do dia seguinte.</p>
 
         <!-- Sem férias em andamento -->
-        <section id="cartaoNovo" class="<?= $classeCartao ?> hidden">
+        <section id="cartaoNovo" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
             <h2 class="text-lg font-semibold text-gray-200 mb-4">Programar férias</h2>
             <div class="flex flex-wrap items-end gap-3 mb-4">
                 <label class="text-sm text-gray-400 flex flex-col gap-1">Início
-                    <input id="inicio" type="date" class="<?= $classeCampo ?> w-44" oninput="mostrarPrevia()">
+                    <input id="inicio" type="date" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-44" oninput="mostrarPrevia()">
                 </label>
                 <label class="text-sm text-gray-400 flex flex-col gap-1" title="Último dia fora (prazo 1). O prazo sai no dia seguinte. Até 60 dias contando o início (máximo do ML).">Dia final
-                    <input id="fim" type="date" class="<?= $classeCampo ?> w-44" oninput="mostrarPrevia()">
+                    <input id="fim" type="date" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-44" oninput="mostrarPrevia()">
                 </label>
                 <button id="btnAtivar" onclick="ativar()"
                         class="bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-wait text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg whitespace-nowrap">🏖️ Ativar férias</button>
@@ -45,7 +31,7 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
         </section>
 
         <!-- Férias agendadas ou ativas -->
-        <section id="cartaoAtual" class="<?= $classeCartao ?> hidden">
+        <section id="cartaoAtual" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
             <div class="flex flex-wrap justify-between items-start gap-4 mb-4">
                 <div>
                     <div id="atualSelo" class="inline-block text-xs font-semibold px-2 py-1 rounded-md mb-2"></div>
@@ -53,17 +39,17 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
                     <div id="atualDetalhe" class="text-sm text-gray-400 mt-1"></div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <button id="btnAlterar" onclick="alterar()" class="<?= $classeBotao ?>">✏️ Alterar dia final</button>
-                    <button id="btnRodar" onclick="rodar()" class="<?= $classeBotao ?>" title="Confere e grava o prazo de hoje de novo (ex.: depois de falhas)">🔁 Rodar de novo</button>
+                    <button id="btnAlterar" onclick="alterar()" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait">✏️ Alterar dia final</button>
+                    <button id="btnRodar" onclick="rodar()" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait" title="Confere e grava o prazo de hoje de novo (ex.: depois de falhas)">🔁 Rodar de novo</button>
                     <button id="btnEncerrar" onclick="encerrar()" class="bg-gray-900 hover:bg-red-900/40 border border-gray-700 hover:border-red-500 text-gray-300 hover:text-red-300 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait">⏹️ Encerrar agora</button>
                 </div>
             </div>
             <form id="formFim" class="hidden flex flex-wrap items-end gap-3 mb-4 p-3 bg-gray-900/60 border border-gray-700 rounded-lg" onsubmit="salvarFim(event)">
                 <label class="text-sm text-gray-400 flex flex-col gap-1">Novo dia final
-                    <input id="novoFim" type="date" class="<?= $classeCampo ?> w-44" oninput="mostrarNovoFim()">
+                    <input id="novoFim" type="date" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-44" oninput="mostrarNovoFim()">
                 </label>
                 <button id="btnSalvarFim" type="submit" class="bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-wait text-white font-semibold py-2 px-4 rounded-lg transition-colors">Salvar</button>
-                <button type="button" onclick="fecharFim()" class="<?= $classeBotao ?>">Cancelar</button>
+                <button type="button" onclick="fecharFim()" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait">Cancelar</button>
                 <p id="novoFimTexto" class="text-xs text-gray-400 w-full"></p>
             </form>
             <div id="progresso" class="hidden mb-4">
@@ -73,7 +59,7 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
             <div id="contagem" class="flex flex-wrap gap-1.5"></div>
         </section>
 
-        <section id="cartaoErros" class="<?= $classeCartao ?> hidden">
+        <section id="cartaoErros" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
             <h2 class="text-lg font-semibold text-red-300 mb-1">Produtos com falha</h2>
             <p class="text-xs text-gray-500 mb-4">A rodada automática tenta de novo de hora em hora (até 4 rodadas por dia).</p>
             <div class="overflow-x-auto">
@@ -90,7 +76,7 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
             </div>
         </section>
 
-        <section id="cartaoRodadas" class="<?= $classeCartao ?> hidden">
+        <section id="cartaoRodadas" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
             <h2 class="text-lg font-semibold text-gray-200 mb-4">Rodadas</h2>
             <div class="overflow-x-auto">
                 <table class="w-full text-sm">
@@ -110,7 +96,6 @@ $classeBotao = 'bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:borde
         </section>
     </div>
 
-<script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
 <script>
 let estado = null;
 let timer = null;
@@ -259,7 +244,7 @@ function agendar(ms) {
 
 async function carregar() {
     try {
-        const r = await fetch('api.php?action=estado');
+        const r = await fetch('/ferias/api/estado');
         const dados = await r.json();
         if (!r.ok) throw new Error(dados.error || 'Falha ao carregar');
         estado = dados;
@@ -271,7 +256,7 @@ async function carregar() {
 }
 
 async function enviar(acao, campos = {}) {
-    const r = await fetch('api.php?action=' + acao, { method: 'POST', body: new URLSearchParams(campos) });
+    const r = await fetch('/ferias/api/' + acao, { method: 'POST', body: new URLSearchParams(campos) });
     const resposta = await r.json();
     if (!r.ok) throw new Error(resposta.error || 'Falha');
     if (resposta.rodando) rapidoAte = Date.now() + 20000;
@@ -357,5 +342,4 @@ function encerrar() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) carregar(); });
 carregar();
 </script>
-</body>
-</html>
+{% endblock %}

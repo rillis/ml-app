@@ -1,0 +1,265 @@
+"""Férias: contagem do prazo, rodada completa (com ML e banco falsos), fim das férias e a API."""
+from datetime import date, timedelta
+
+import pytest
+
+from app.ferias import rodada, rotas
+
+
+def test_alvo_conta_regressiva():
+    f = {'status': 'ativa', 'inicio': date(2026, 12, 11), 'dias': 10}
+    assert rodada.alvo(f, date(2026, 12, 10)) is None
+    assert rodada.alvo(f, date(2026, 12, 11)) == 10
+    assert rodada.alvo(f, date(2026, 12, 15)) == 6
+    assert rodada.alvo(f, date(2026, 12, 20)) == 1
+    assert rodada.alvo(f, date(2026, 12, 21)) == 0
+    assert rodada.alvo({**f, 'status': 'encerrando'}, date(2026, 12, 12)) == 0
+
+
+def test_prazo_item():
+    termo = lambda **k: {'sale_terms': [{'id': 'MANUFACTURING_TIME', **k}]}  # noqa: E731
+    assert rodada.prazo_item(termo(value_struct={'number': 7})) == 7
+    assert rodada.prazo_item(termo(value_name='12 dias')) == 12
+    assert rodada.prazo_item({'sale_terms': [{'id': 'WARRANTY_TIME', 'value_name': '3 meses'}]}) is None
+
+
+# ------------------------------------------------------------------ banco e ML falsos
+
+class Banco:
+    """Só as consultas que a rodada faz, em memória."""
+
+    def __init__(self, ferias):
+        self.ferias = ferias
+        self.rodadas, self.produtos = [], {}
+
+    def cursor(self):
+        b = self
+
+        class C:
+            lastrowid = None
+            r = []
+
+            def __enter__(s):
+                return s
+
+            def __exit__(s, *a):
+                pass
+
+            def execute(s, sql, a=None):
+                s.r = []
+                if 'GET_LOCK' in sql or 'RELEASE_LOCK' in sql:
+                    s.r = [{'ok': 1}]
+                elif sql.startswith('SELECT * FROM ferias WHERE status IN'):
+                    s.r = [dict(b.ferias)] if b.ferias['status'] in ('agendada', 'ativa', 'encerrando') else []
+                elif sql.startswith('SELECT COUNT(*) AS rodadas'):
+                    rs = [r for r in b.rodadas if (r['dia'], r['prazo']) == (a[1], a[2])]
+                    s.r = [{'rodadas': len(rs), 'ok': sum(1 for r in rs if r['fim'] and not r['falhas'] and not r['erro'])}]
+                elif sql.startswith('UPDATE ferias SET status'):
+                    b.ferias['status'] = 'ativa' if "'ativa'" in sql else 'encerrada'
+                elif sql.startswith('INSERT INTO ferias_rodadas'):
+                    b.rodadas.append({'dia': a[1], 'prazo': a[2], 'fim': None, 'falhas': 0, 'erro': None})
+                    s.lastrowid = len(b.rodadas)
+                elif sql.startswith('UPDATE ferias_rodadas SET total'):
+                    b.rodadas[a[-1] - 1]['falhas'] = a[5]
+                elif sql.startswith('UPDATE ferias_rodadas SET fim'):
+                    b.rodadas[a[-1] - 1].update(fim=a[0], erro=a[1] if len(a) == 3 else None)
+                elif sql.startswith('INSERT INTO ferias_produtos'):
+                    atual = b.produtos.get(a[1], {})
+                    b.produtos[a[1]] = {'user_product': a[1], 'anuncios': a[2], 'titulo': a[3],
+                                        'original': atual.get('original', a[4]) if atual else a[4], 'atual': a[5], 'erro': a[7]}
+                elif sql.startswith('UPDATE ferias_produtos SET erro'):
+                    b.produtos[a[2]]['erro'] = a[0]
+                elif sql.startswith('SELECT user_product, original FROM ferias_produtos'):
+                    s.r = [{'user_product': k, 'original': p['original']} for k, p in b.produtos.items()]
+                elif sql.startswith('SELECT * FROM ferias_produtos WHERE ferias_id = %s AND NOT'):
+                    s.r = [dict(p) for p in b.produtos.values() if p['atual'] != p['original']]
+                elif sql.startswith('SELECT status, dias FROM ferias'):
+                    s.r = [{'status': b.ferias['status'], 'dias': b.ferias['dias']}]
+                else:
+                    raise AssertionError(sql)
+
+            def fetchone(s):
+                return s.r[0] if s.r else None
+
+            def fetchall(s):
+                return s.r
+        return C()
+
+
+class ML:
+    """Anúncios com prazo; PUT muda o prazo (ou falha para os anúncios em `recusa`)."""
+
+    uid = 1
+
+    def __init__(self, itens, recusa=()):
+        self.itens, self.recusa, self.puts = itens, set(recusa), []
+
+    def get(self, caminho, params=None):
+        return {'results': list(self.itens) if params.get('status') == 'active' else []}
+
+    def get_varios(self, caminhos):
+        return {k: dict(self.itens[k], id=k) for k in caminhos}
+
+    def requisitar(self, metodo, caminho, corpo=None, **k):
+        anuncio = caminho.split('/')[-1]
+        valor = corpo['sale_terms'][0]['value_name']
+        self.puts.append((anuncio, valor))
+
+        class R:
+            pass
+        r = R()
+        if anuncio in self.recusa:
+            r.status_code, r.text = 400, ''
+            r.json = lambda: {'message': 'recusado', 'cause': [{'message': 'item em promoção'}]}
+            return r
+        prazo = None if valor is None else int(valor.split()[0])
+        self.itens[anuncio]['sale_terms'] = [] if prazo is None else [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': prazo}}]
+        r.status_code, r.text = 200, '{}'
+        r.json = lambda: self.itens[anuncio]
+        return r
+
+
+def _item(up, prazo=None, full=False):
+    termos = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': prazo}}] if prazo else []
+    return {'user_product_id': up, 'title': up, 'sale_terms': termos,
+            'shipping': {'logistic_type': 'fulfillment' if full else 'drop_off', 'tags': []}}
+
+
+@pytest.fixture()
+def cenario(monkeypatch):
+    monkeypatch.setattr(rodada, 'avisar', lambda *a: None)
+    ferias = {'id': 1, 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10}
+    ml = ML({'MLB1': _item('UP1'), 'MLB2': _item('UP1'), 'MLB3': _item('UP2', prazo=30), 'MLB4': _item('UP3', full=True),
+             'MLB5': _item('UP4')}, recusa={'MLB5'})
+    return Banco(ferias), ml
+
+
+def test_ciclo_completo(cenario):
+    banco, ml = cenario
+    dia1 = date(2026, 12, 11)
+    r = rodada.rodar(ml, banco, dia=dia1)
+    assert r == {'ferias': 1, 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 4, 'atualizados': 1, 'iguais': 1,
+                 'pulados': 1, 'falhas': 1}
+    assert banco.ferias['status'] == 'ativa'
+    assert ml.puts == [('MLB1', '10 dias'), ('MLB5', '10 dias')]  # um PUT por produto; o prazo 30 não baixa; Full fica fora
+    assert banco.produtos['UP2'] == {**banco.produtos['UP2'], 'original': 30, 'atual': 30}
+    assert banco.produtos['UP4']['erro'] == 'HTTP 400: recusado (item em promoção)' and banco.produtos['UP4']['atual'] is None
+
+    # De novo na mesma hora: já tem rodada com falha, então tenta de novo (até 4 por dia)
+    ml.recusa.clear()
+    assert rodada.rodar(ml, banco, dia=dia1)['atualizados'] == 1
+    assert rodada.rodar(ml, banco, dia=dia1) == {'pulado': 'Rodada de hoje já feita'}
+
+    # Dia seguinte: prazo 9 (o produto com 30 continua com 30)
+    r = rodada.rodar(ml, banco, dia=dia1 + timedelta(days=1))
+    assert r['prazo'] == 9 and r['atualizados'] == 2 and banco.produtos['UP2']['atual'] == 30
+
+    # Fim: volta cada produto ao que tinha antes (sem prazo) e encerra
+    r = rodada.rodar(ml, banco, dia=dia1 + timedelta(days=10))
+    assert r['prazo'] == 0 and r['atualizados'] == 2 and r['falhas'] == 0
+    assert ml.puts[-2:] == [('MLB1', None), ('MLB5', None)]
+    assert banco.ferias['status'] == 'encerrada'
+
+
+def test_antes_do_inicio_e_sem_ferias(cenario):
+    banco, ml = cenario
+    assert rodada.rodar(ml, banco, dia=date(2026, 12, 1)) == {'pulado': 'Férias agendadas para 2026-12-11'}
+    banco.ferias['status'] = 'cancelada'
+    assert rodada.rodar(ml, banco) == {'pulado': 'Sem férias em andamento'}
+    assert ml.puts == []
+
+
+def test_teste_com_so_nao_grava_rodada(cenario):
+    banco, ml = cenario
+    r = rodada.rodar(ml, banco, so=['MLB3'], dia=date(2026, 12, 11))
+    assert r['teste'] is True and banco.rodadas == [] and banco.ferias['status'] == 'agendada'
+
+
+def test_interrompida_pela_tela(cenario, monkeypatch):
+    banco, ml = cenario
+    ml.itens.update({f'MLX{i}': _item(f'UPX{i}') for i in range(12)})
+    original = ML.requisitar
+
+    def muda_no_meio(self, *a, **k):
+        banco.ferias['dias'] = 5  # alguém mudou o dia final pela tela
+        return original(self, *a, **k)
+    monkeypatch.setattr(ML, 'requisitar', muda_no_meio)
+    r = rodada.rodar(ml, banco, dia=date(2026, 12, 11))
+    assert r['interrompida'] is True and banco.rodadas[-1]['erro'].startswith('Interrompida')
+
+
+# ------------------------------------------------------------------ API
+
+@pytest.fixture()
+def api(cliente, monkeypatch):
+    disparos = []
+    monkeypatch.setattr(rotas, 'disparar_rodada', lambda: disparos.append(1))
+    monkeypatch.setattr(rodada, 'hoje', lambda: date(2026, 12, 1))
+    return cliente, disparos
+
+
+def _con_com(monkeypatch, atual):
+    gravado = []
+
+    class Con:
+        def cursor(self):
+            class C:
+                def __enter__(s):
+                    return s
+
+                def __exit__(s, *a):
+                    pass
+
+                def execute(s, sql, a=None):
+                    gravado.append((sql, a))
+            return C()
+
+    class Abre:
+        def __enter__(self):
+            return Con()
+
+        def __exit__(self, *a):
+            pass
+    monkeypatch.setattr(rotas.db, 'transacao', lambda banco: Abre())
+    monkeypatch.setattr(rodada, 'atual', lambda con: atual)
+    return gravado
+
+
+def test_ativar_valida_e_dispara_so_quando_comeca_hoje(api, monkeypatch):
+    cliente, disparos = api
+    gravado = _con_com(monkeypatch, None)
+    r = cliente.post('/ferias/api/ativar', data={'inicio': '2026-12-01', 'fim': '2026-12-05'})
+    assert r.get_json() == {'ok': True, 'rodando': True} and disparos == [1]
+    assert gravado[0][0].startswith('INSERT INTO ferias') and gravado[0][1][:2] == [date(2026, 12, 1), 5]
+    r = cliente.post('/ferias/api/ativar', data={'inicio': '2026-12-10', 'fim': '2027-03-01'})
+    assert r.status_code == 400 and 'No máximo 60 dias' in r.get_json()['error']
+    assert cliente.post('/ferias/api/ativar', data={'inicio': '2026-11-01', 'fim': '2026-11-02'}).status_code == 400
+
+
+def test_encerrar_agendada_cancela_sem_rodar(api, monkeypatch):
+    cliente, disparos = api
+    gravado = _con_com(monkeypatch, {'id': 1, 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 25})
+    assert cliente.post('/ferias/api/encerrar').get_json() == {'ok': True, 'rodando': False}
+    assert disparos == [] and "status = 'cancelada'" in gravado[0][0]
+    assert cliente.post('/ferias/api/rodar').status_code == 409
+    assert cliente.post('/ferias/api/sumir').status_code == 400
+
+
+def test_agenda_de_hora_em_hora(monkeypatch):
+    from datetime import datetime
+
+    from app import worker
+    estado = {}
+    monkeypatch.setattr(worker, '_ler_agenda', lambda: dict(estado))
+    monkeypatch.setattr(worker, '_gravar_agenda', lambda e: estado.update(e))
+    monkeypatch.setattr(worker.threading, 'Thread', lambda **k: type('T', (), {'start': lambda s: None})())
+    h = datetime(2026, 12, 11, 10, 4, tzinfo=rodada.FUSO)
+    assert worker.rodar_ferias_da_hora(h) is False
+    assert worker.rodar_ferias_da_hora(h.replace(minute=5)) is True
+    assert worker.rodar_ferias_da_hora(h.replace(minute=40)) is False
+    assert worker.rodar_ferias_da_hora(h.replace(hour=11, minute=7)) is True
+
+
+def test_pagina(cliente):
+    html = cliente.get('/ferias/').get_data(as_text=True)
+    assert "fetch('/ferias/api/estado')" in html and 'href="/ferias/" aria-current="page"' in html

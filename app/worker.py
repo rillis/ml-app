@@ -1,7 +1,8 @@
 """Worker do ml-app (processo separado do site, no mesmo container).
 
 - Etiquetas: roda os lotes de NF/etiquetas (numa thread), o alerta de pendências no Discord e a limpeza do histórico.
-- Agendador: o aviso dos boletos no Discord às 08:00 e o lembrete às 14:00, e a cópia das vendas às 23:55.
+- Agendador: o aviso dos boletos no Discord às 08:00 e o lembrete às 14:00, a cópia das vendas às 23:55
+  e a rodada das Férias de hora em hora, no minuto 5 (ela só trabalha quando o prazo do dia ainda não foi gravado).
 - Grava um heartbeat a cada volta: o /saude avisa se o worker parar.
 """
 import json
@@ -13,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app import config, vendas
+from app import config, ferias, vendas
 from app.boletos import alerta as boletos
 from app.etiquetas import alerta, processamento
 from app.etiquetas import config as config_etiquetas
@@ -82,6 +83,31 @@ def rodar_agenda():
             log.exception('Falha na tarefa agendada %s', nome)
 
 
+def _ferias():
+    try:
+        r = ferias.rodar()
+    except Exception:
+        log.exception('Falha na rodada das Férias')
+        return
+    if r.get('pulado') != 'Sem férias em andamento':  # sem férias, não enche o log
+        log.info('Férias: %s', r)
+
+
+def rodar_ferias_da_hora(agora=None):
+    """Uma rodada por hora, a partir do minuto 5, numa thread (a rodada pode levar minutos)."""
+    agora = agora or datetime.now(FUSO)
+    if agora.minute < 5:
+        return False
+    estado = _ler_agenda()
+    hora = agora.strftime('%Y-%m-%d %H')
+    if estado.get('ferias') == hora:
+        return False
+    estado['ferias'] = hora
+    _gravar_agenda(estado)
+    threading.Thread(target=_ferias, daemon=True, name='ferias').start()
+    return True
+
+
 def main():
     ml = MLClient()
     lote = None
@@ -109,6 +135,7 @@ def main():
 
         if config.AGENDADOR_ATIVO:
             rodar_agenda()
+            rodar_ferias_da_hora()
 
         time.sleep(POLL)
 
