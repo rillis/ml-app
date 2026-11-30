@@ -11,9 +11,9 @@ O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, sã
 | Container | O que roda | Rede |
 |---|---|---|
 | `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | porta do painel publicada |
-| `ml-app-php` | Apache + PHP 8.2 com as abas que ainda não foram migradas | só a rede interna do compose |
+| `ml-app-php` | Apache + PHP 8.2 com a aba que ainda não foi migrada (Contas) | só a rede interna do compose |
 
-- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção, Full e Férias) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O Flask atende todas as requisições. Todas as abas são dele, menos as Contas, que ele repassa ao PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
 - O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
 - A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
 - `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
@@ -26,7 +26,7 @@ A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**,
 
 | Caminho | Onde roda | O que faz | Banco |
 |---|---|---|---|
-| `/dash/` | PHP | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
+| `/dash/` | Flask | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
 | `/projecao/` | Flask | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
 | `/margem/` | Flask | Custo, margem e preço sugerido de cada anúncio, e o Simulador. A engrenagem ⚙️ abre as tabelas de preço e apelidos e o limite de requisições por segundo | — |
 | `/mudanca/` | Flask | Mudança em massa por planilha: baixar, editar, comparar e aplicar no ML | — |
@@ -44,16 +44,16 @@ Endereços antigos da Margem (`/margem/#clonar` e `/margem/#mudanca`) levam para
 
 ## Dash (`/dash/`)
 
-A tela pede ao `api.php` dois blocos separados:
+A tela pede à API (`/dash/api/`) dois blocos separados:
 
-- **Banco** (`?r=banco`, a cada 30 s): eventos, vendas do dia, boletos e a fila do webhook.
-- **ML** (`?r=ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas, que vem da API das Etiquetas no Flask (`ETIQUETAS_URL`, padrão: o serviço `app` do compose). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s, para várias abas abertas não repetirem as consultas.
+- **Banco** (`banco`, a cada 30 s): eventos, vendas do dia, boletos e a fila do webhook.
+- **ML** (`ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas (a mesma lista da aba Etiquetas). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s, para várias abas abertas não repetirem as consultas.
 - O card de etiquetas só fica vermelho em dia útil até as 18h. Em fim de semana, feriado (tabela `ml_boletos.feriados`) ou depois das 18h, fica verde, com o aviso "fora do expediente".
 
-O bloco do ML e a resposta de perguntas rodam pela linha de comando no container do PHP (até a Dash ir para o Flask):
+O cache do bloco do ML fica em `data/dash-ml.json`. Para ler o ML na hora, sem o cache:
 
 ```bash
-docker exec ml-app-php php /var/www/html/src/dash/ml.php dados --forcar
+docker exec ml-app python -c "from app.dash import ml; print(ml.dados(forcar=True))"
 ```
 
 ## Projeção (`/projecao/`)
@@ -223,7 +223,7 @@ O estado do lote fica em `data/etiquetas/estado/`. Se o container reiniciar, o l
 
 ### Níveis de alerta
 
-A regra fica em `app/boletos/regras.py` (tela, home e Discord). A Dash, ainda em PHP, usa a cópia em `php/src/boletos/nivel.php` e `vencimento.php` até ser migrada: mudou num, mude no outro.
+A regra fica em `app/boletos/regras.py` e vale para a tela dos Boletos, a Dash, o resumo da home e o Discord.
 
 | Nível | Quando | Cor |
 |---|---|---|
@@ -273,6 +273,7 @@ app/                  Flask e worker (Python)
 ├── web.py            site: abas em Flask, repasse ao PHP, /saude
 ├── worker.py         lotes e alerta das etiquetas, agendador
 ├── config.py         configuração geral
+├── dash/             aba Dash: blocos do banco e do ML, fila e logs do ml-jrf
 ├── db.py             conexão com o MySQL
 ├── ml.py             cliente da API do Mercado Livre (token do ml-tokens)
 ├── discord.py        envio ao Discord por webhook
@@ -312,7 +313,7 @@ O `.env.example` traz todas as variáveis, com comentários. As principais:
 - **Margem:** `MARGEM_LUCRO`, `MARGEM_GORDURA`, `MARGEM_IMPOSTO` e `ML_MAX_RPS` são só os valores iniciais. Depois de salvos pela tela, valem os de `data/ferramentas/config.json`.
 - **`AGENDADOR_ATIVO=0`** desliga o aviso dos boletos (para um ambiente de teste).
 
-O `DOCKER_GID` do `docker-compose.yml` precisa ser o grupo dono do `/var/run/docker.sock` no host (`getent group docker`). O PHP usa o socket para ler os logs do `ml-jrf` e para rodar as tarefas pela linha de comando (`docker exec ml-app-php ...`).
+O `group_add` do serviço `app` no `docker-compose.yml` precisa ser o grupo dono do `/var/run/docker.sock` no host (`getent group docker`). A Dash usa o socket só para ler os logs do `ml-jrf`.
 
 ## Deploy
 
@@ -349,4 +350,4 @@ docker compose build app
 docker compose run --rm --no-deps -p <porta livre>:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 ```
 
-Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção (com a cópia do ML), Full e Férias. Ordem das próximas: Dash e Contas. O `php/src/vendas` fica até a Dash migrar, porque ela ainda usa funções dele. No fim, sai o container do PHP.
+Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos, Projeção (com a cópia do ML), Full, Férias e Dash. Falta Contas; depois sai o container do PHP.

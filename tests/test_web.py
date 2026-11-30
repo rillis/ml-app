@@ -105,7 +105,7 @@ def test_repasse_nao_segue_redirect_e_mantem_status(cliente, php_falso):
 
 
 def test_php_fora_do_ar(cliente):
-    r = cliente.get('/dash/')
+    r = cliente.get('/contas/')
     assert r.status_code == 502
     assert 'indisponíveis' in r.get_data(as_text=True)
 

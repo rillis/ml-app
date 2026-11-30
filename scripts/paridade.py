@@ -26,10 +26,41 @@ def _sem_escape(dados):
     return html.unescape(dados) if isinstance(dados, str) else dados
 
 
+def _sem_hora_saude(d):
+    """O heartbeat do ml-jrf muda de um segundo para o outro."""
+    import re as _re
+    d['saude']['texto'] = _re.sub(r'há \d+s', 'há Ns', d['saude']['texto'])
+    for t in d['tokens']['tokens']:
+        t['vence_em_s'] = t['vence_em_s'] // 60
+    return d
+
+
+def _html_fila(d):
+    import re as _re
+    d = _sem_hora_saude({**d, 'tokens': {'tokens': []}})
+    for k in ('atencao', 'recentes'):
+        d[k] = _re.sub(r'>\s+<', '><', d[k]).strip()
+    d.pop('tokens')
+    return d
+
+
+def _sem_quando(d):
+    """Cada lado consultou o ML num instante diferente."""
+    return {k: v for k, v in d.items() if k not in ('quando', 'cache')}
+
+
+def _logs(d):
+    """Só as últimas linhas, sem a que estiver sendo escrita agora."""
+    return {'linhas': d['logs'].splitlines()[-280:-20]}
+
+
 CASOS = {
-    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos, resumo da home, Projeção e Full já saíram)
-    'ferias': [
-        ('estado', '/ferias/api.php?action=estado', '/ferias/api/estado', None),
+    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos, resumo da home, Projeção, Full e Férias já saíram)
+    'dash': [
+        ('banco', '/dash/api.php?r=banco', '/dash/api/banco', _sem_hora_saude),
+        ('fila', '/dash/api.php?r=fila', '/dash/api/fila', _html_fila),
+        ('logs', '/dash/api.php?r=logs', '/dash/api/logs', _logs),
+        ('ml', '/dash/api.php?r=ml&forcar=1', '/dash/api/ml?forcar=1', _sem_quando),
     ],
 }
 
@@ -51,7 +82,7 @@ def comparar(aba):
     for nome, url_php, url_flask, ajuste in CASOS[aba]:
         php, flask = _get(PHP + url_php), _get(FLASK + url_flask)
         if ajuste:
-            php = ajuste(php)
+            php, flask = ajuste(php), ajuste(flask)
         php, flask = _ordenar(php), _ordenar(flask)
         if php == flask:
             print(f'OK    {aba}/{nome} ({len(php) if hasattr(php, "__len__") else "-"} itens)')

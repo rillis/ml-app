@@ -15,6 +15,7 @@ from flask import Flask, Response, jsonify, redirect, request, send_from_directo
 from app import config
 from app.boletos import rotas as boletos
 from app.estoque import rotas as estoque
+from app.dash import rotas as dash
 from app.etiquetas import rotas as etiquetas
 from app.ferias import rotas as ferias
 from app.full import rotas as full
@@ -69,6 +70,7 @@ def create_app():
     app.register_blueprint(projecao.criar_blueprint())
     app.register_blueprint(full.criar_blueprint())
     app.register_blueprint(ferias.criar_blueprint())
+    app.register_blueprint(dash.criar_blueprint())
 
     @app.context_processor
     def _contexto():
@@ -98,6 +100,10 @@ def create_app():
         destino = '/projecao/' + resto + (f'?{request.query_string.decode()}' if request.query_string else '')
         return redirect(destino, 308)
 
+    @app.get('/')
+    def raiz():
+        return redirect('/dash/')
+
     @app.get('/saude')
     def saude():
         """Para a homepage e o healthcheck: o site, o worker (heartbeat) e o PHP."""
@@ -114,7 +120,6 @@ def create_app():
         return jsonify({'status': 'erro' if problemas else 'ok', 'problems': problemas, 'worker': worker,
                         'heartbeat_s': idade, 'php': php}), 503 if problemas else 200
 
-    @app.route('/', defaults={'caminho': ''}, methods=METODOS)
     @app.route('/<path:caminho>', methods=METODOS)
     def php(caminho):
         return _repassar(caminho)

@@ -8,7 +8,7 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     {% block cabeca %}{% endblock %}
 </head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
+<body class="{% block classe_body %}bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white{% endblock %}">
     {% include '_nav.html' %}
     {% block conteudo %}{% endblock %}
     <script src="/assets/ui.js?v={{ versao('ui.js') }}"></script>

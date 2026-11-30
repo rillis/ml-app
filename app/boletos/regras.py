@@ -1,7 +1,6 @@
 """Regras dos boletos: vencimento real (dia útil), dias até vencer e nível de alerta.
 
-Valem para a tela, o resumo da home e o aviso do Discord. O Dash ainda em PHP usa a cópia em
-php/src/boletos/nivel.php e vencimento.php até ser migrado: mudou aqui, mude lá também.
+Valem para a tela dos Boletos, a Dash, o resumo da home e o aviso do Discord.
 
     critico  vencido (agendado ou não)
     urgente  não agendado, vence em 0 a 3 dias
@@ -54,6 +53,17 @@ def nivel(pago, agendado, dias):
     if agendado and dias == 0:
         return 'atencao'
     return 'ok'
+
+
+def prazo_texto(dias):
+    """Texto curto do prazo: "venceu há 2d", "hoje", "amanhã", "em 5d"."""
+    if dias < 0:
+        return f'venceu há {abs(dias)}d'
+    if dias == 0:
+        return 'hoje'
+    if dias == 1:
+        return 'amanhã'
+    return f'em {dias}d'
 
 
 def feriados(con):

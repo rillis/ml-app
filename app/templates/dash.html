@@ -1,18 +1,6 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$classeBotao = 'bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap';
-$classePrimario = 'bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap';
-$classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl flex flex-col min-h-0';
-$classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b border-gray-700 flex-shrink-0';
-?>
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dash</title>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <script src="/assets/tailwind.js"></script>
+{% extends 'base.html' %}
+{% block titulo %}Dash{% endblock %}
+{% block cabeca %}
     <style>
         .rolagem { scrollbar-width: thin; scrollbar-color: #374151 transparent; }
         .rolagem::-webkit-scrollbar { width: 8px; }
@@ -20,10 +8,9 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
         @keyframes chega { from { background-color: rgba(59, 130, 246, .35); } to { background-color: transparent; } }
         .novo { animation: chega 3s ease-out; }
     </style>
-</head>
-<!-- No computador (lg+) a página ocupa exatamente a janela e cada cartão rola por dentro; no celular a página rola -->
-<body class="bg-gray-900 text-gray-100 p-4 sm:p-8 font-sans min-h-screen lg:h-screen flex flex-col lg:overflow-hidden">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% endblock %}
+{% block classe_body %}bg-gray-900 text-gray-100 p-4 sm:p-8 font-sans min-h-screen lg:h-screen flex flex-col lg:overflow-hidden{% endblock %}
+{% block conteudo %}
 
     <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-3 flex-shrink-0">
         <h1 class="text-2xl font-bold">Painel ao vivo</h1>
@@ -35,20 +22,43 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
 
     <!-- Indicadores -->
     <div id="kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 flex-shrink-0">
-        <?php foreach (['etiquetas', 'perguntas', 'reclamacoes', 'sistema', 'boletos', 'vendas'] as $k): ?>
-            <button type="button" data-kpi="<?= $k ?>" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+            <button type="button" data-kpi="etiquetas" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
                 <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
                 <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
                 <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
             </button>
-        <?php endforeach; ?>
+            <button type="button" data-kpi="perguntas" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+                <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
+                <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
+                <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
+            </button>
+            <button type="button" data-kpi="reclamacoes" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+                <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
+                <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
+                <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
+            </button>
+            <button type="button" data-kpi="sistema" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+                <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
+                <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
+                <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
+            </button>
+            <button type="button" data-kpi="boletos" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+                <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
+                <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
+                <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
+            </button>
+            <button type="button" data-kpi="vendas" class="text-left bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 hover:border-gray-500 transition-colors min-w-0">
+                <span data-rotulo class="block text-xs text-gray-400 truncate">&nbsp;</span>
+                <span data-valor class="block text-2xl font-bold tabular-nums leading-tight">–</span>
+                <span data-sub class="block text-xs text-gray-400 truncate">&nbsp;</span>
+            </button>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
 
         <!-- Precisa de você -->
-        <section class="<?= $classeCartao ?> lg:col-span-5 max-h-[80vh] lg:max-h-none">
-            <div class="<?= $classeTitulo ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl flex flex-col min-h-0 lg:col-span-5 max-h-[80vh] lg:max-h-none">
+            <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b border-gray-700 flex-shrink-0">
                 <h2 class="font-semibold text-amber-300">Precisa de você</h2>
                 <button type="button" id="btnAtualizarMl" class="text-xs text-gray-400 hover:text-white" title="Consultar o ML agora">↻ <span id="mlQuando"></span></button>
             </div>
@@ -63,8 +73,8 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
         </section>
 
         <!-- Eventos -->
-        <section class="<?= $classeCartao ?> lg:col-span-4 h-[70vh] lg:h-auto">
-            <div class="<?= $classeTitulo ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl flex flex-col min-h-0 lg:col-span-4 h-[70vh] lg:h-auto">
+            <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b border-gray-700 flex-shrink-0">
                 <h2 class="font-semibold text-blue-400">Eventos <span class="text-xs font-normal text-gray-500">ontem e hoje</span></h2>
             </div>
             <div id="filtros" class="flex flex-wrap gap-1.5 px-4 pt-2 pb-1 flex-shrink-0" role="group" aria-label="Filtrar eventos"></div>
@@ -73,15 +83,15 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
 
         <!-- Boletos e sistema -->
         <div class="lg:col-span-3 flex flex-col gap-4 min-h-0">
-            <section class="<?= $classeCartao ?> flex-1">
-                <div class="<?= $classeTitulo ?>">
+            <section class="bg-gray-800 border border-gray-700 rounded-xl flex flex-col min-h-0 flex-1">
+                <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b border-gray-700 flex-shrink-0">
                     <h2 class="font-semibold text-red-400">Boletos <span class="text-xs font-normal text-gray-500">15 dias</span></h2>
                     <a href="/boletos/" class="text-xs text-gray-400 hover:text-white">abrir ↗</a>
                 </div>
                 <ul id="boletos" class="flex-1 overflow-y-auto rolagem px-4 pb-2 divide-y divide-gray-700/60"></ul>
             </section>
-            <section class="<?= $classeCartao ?> flex-shrink-0">
-                <div class="<?= $classeTitulo ?>">
+            <section class="bg-gray-800 border border-gray-700 rounded-xl flex flex-col min-h-0 flex-shrink-0">
+                <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b border-gray-700 flex-shrink-0">
                     <h2 class="font-semibold text-emerald-400">Sistema</h2>
                 </div>
                 <div class="px-4 py-3 text-sm space-y-2">
@@ -89,8 +99,8 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
                     <p id="filaResumo" class="text-xs text-gray-400"></p>
                     <ul id="tokens" class="text-xs text-gray-400 space-y-0.5"></ul>
                     <div class="flex gap-2 pt-1">
-                        <button type="button" id="btnFila" class="<?= $classeBotao ?> !py-1.5 !px-3 text-sm flex-1">🔔 Fila</button>
-                        <button type="button" id="btnLogs" class="<?= $classeBotao ?> !py-1.5 !px-3 text-sm flex-1">📜 Logs</button>
+                        <button type="button" id="btnFila" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap !py-1.5 !px-3 text-sm flex-1">🔔 Fila</button>
+                        <button type="button" id="btnLogs" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap !py-1.5 !px-3 text-sm flex-1">📜 Logs</button>
                     </div>
                 </div>
             </section>
@@ -109,10 +119,11 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
         </div>
     </div>
 
+{% endblock %}
+{% block scripts %}
     <script>
-        const CLASSE_BOTAO = <?= json_encode($classeBotao) ?>;
-        const CLASSE_PRIMARIO = <?= json_encode($classePrimario) ?>;
+        const CLASSE_BOTAO = 'bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap';
+        const CLASSE_PRIMARIO = 'bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap';
     </script>
-    <script src="dash.js"></script>
-</body>
-</html>
+    <script src="/assets/js/dash.js?v={{ versao('js/dash.js') }}"></script>
+{% endblock %}

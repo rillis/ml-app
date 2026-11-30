@@ -73,7 +73,9 @@ async function api(rota, corpo) {
         opcoes.headers = { 'Content-Type': 'application/json' };
         opcoes.body = JSON.stringify(corpo);
     }
-    const r = await fetch('api.php?r=' + rota, opcoes);
+    // rota[&parâmetros]: 'ml&forcar=1' vira /dash/api/ml?forcar=1
+    const [nome, ...extra] = rota.split('&');
+    const r = await fetch('/dash/api/' + nome + (extra.length ? '?' + extra.join('&') : ''), opcoes);
     let js = null;
     try { js = await r.json(); } catch (e) { /* resposta sem JSON */ }
     if (!r.ok) throw new Error((js && js.erro) || `Erro ${r.status}`);
