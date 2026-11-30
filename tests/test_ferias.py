@@ -28,8 +28,8 @@ def test_prazo_item():
 class Banco:
     """Só as consultas que a rodada faz, em memória."""
 
-    def __init__(self, ferias):
-        self.ferias = ferias
+    def __init__(self, ferias, estoque_volta=300):
+        self.ferias, self.estoque_volta = ferias, estoque_volta
         self.rodadas, self.produtos, self.locks = [], {}, []
 
     def cursor(self):
@@ -62,19 +62,31 @@ class Banco:
                     b.rodadas.append({'dia': a[1], 'prazo': a[2], 'fim': None, 'falhas': 0, 'erro': None})
                     s.lastrowid = len(b.rodadas)
                 elif sql.startswith('UPDATE ferias_rodadas SET total'):
-                    b.rodadas[a[-1] - 1]['falhas'] = a[5]
+                    b.rodadas[a[-1] - 1]['falhas'] = a[6]
                 elif sql.startswith('UPDATE ferias_rodadas SET fim'):
                     b.rodadas[a[-1] - 1].update(fim=a[0], erro=a[1] if len(a) == 3 else None)
+                elif sql.startswith('INSERT INTO ferias_produtos (ferias_id, user_product, tipo'):
+                    _, up, tipo, anuncios, titulo, antes, atual_, reposto, _, erro = a
+                    p = b.produtos.setdefault(up, {'user_product': up, 'tipo': tipo, 'original': None, 'atual': None,
+                                                   'estoque_original': antes, 'reposto_em': None})
+                    p.update(anuncios=anuncios, titulo=titulo, estoque_atual=atual_, erro=erro)
+                    if p['estoque_original'] is None:
+                        p['estoque_original'] = antes
+                    if reposto:
+                        p['reposto_em'] = reposto
                 elif sql.startswith('INSERT INTO ferias_produtos'):
-                    atual = b.produtos.get(a[1], {})
-                    b.produtos[a[1]] = {'user_product': a[1], 'anuncios': a[2], 'titulo': a[3],
-                                        'original': atual.get('original', a[4]) if atual else a[4], 'atual': a[5], 'erro': a[7]}
+                    atual = b.produtos.get(a[1])
+                    p = b.produtos.setdefault(a[1], {'user_product': a[1], 'tipo': 'prazo', 'original': a[4],
+                                                     'estoque_original': None, 'estoque_atual': None, 'reposto_em': None})
+                    p.update(anuncios=a[2], titulo=a[3], atual=a[5], erro=a[7])
                 elif sql.startswith('UPDATE ferias_produtos SET erro'):
                     b.produtos[a[2]]['erro'] = a[0]
                 elif sql.startswith('SELECT user_product, original FROM ferias_produtos'):
                     s.r = [{'user_product': k, 'original': p['original']} for k, p in b.produtos.items()]
-                elif sql.startswith('SELECT * FROM ferias_produtos WHERE ferias_id = %s AND NOT'):
-                    s.r = [dict(p) for p in b.produtos.values() if p['atual'] != p['original']]
+                elif sql.startswith('SELECT * FROM ferias_produtos WHERE ferias_id = %s'):
+                    s.r = [dict(p) for p in b.produtos.values()]
+                elif sql.startswith('SELECT estoque_volta FROM ferias_contas'):
+                    s.r = [{'estoque_volta': b.estoque_volta}] if b.estoque_volta else []
                 elif sql.startswith('SELECT status, dias FROM ferias'):
                     s.r = [{'status': b.ferias['status'], 'dias': b.ferias['dias']}]
                 else:
@@ -89,27 +101,46 @@ class Banco:
 
 
 class ML:
-    """Anúncios com prazo; PUT muda o prazo (ou falha para os anúncios em `recusa`)."""
+    """Anúncios com prazo e estoque local por produto; PUT muda o prazo ou o estoque (ou falha para os que estão em `recusa`)."""
 
     uid = 1
 
-    def __init__(self, itens, recusa=()):
+    def __init__(self, itens, recusa=(), estoques=None):
         self.itens, self.recusa, self.puts = itens, set(recusa), []
+        self.estoques = estoques or {}  # user product -> estoque local
+        self.buscas = []
 
     def get(self, caminho, params=None):
-        return {'results': list(self.itens) if params.get('status') == 'active' else []}
+        self.buscas.append(params.get('status'))
+        ativos = [k for k, v in self.itens.items() if v.get('status', 'active') == 'active']
+        return {'results': ativos if params.get('status') == 'active' else []}
+
+    def get_com_headers(self, caminho):
+        up = caminho.split('/')[2]
+        return ({'locations': [{'type': 'seller_warehouse', 'store_id': 's', 'network_node_id': 'n',
+                                'quantity': self.estoques.get(up, 0)}, {'type': 'meli_facility', 'quantity': 5}]},
+                {'X-Version': '7'})
 
     def get_varios(self, caminhos):
         return {k: dict(self.itens[k], id=k) for k in caminhos}
 
-    def requisitar(self, metodo, caminho, corpo=None, **k):
-        anuncio = caminho.split('/')[-1]
-        valor = corpo['sale_terms'][0]['value_name']
-        self.puts.append((anuncio, valor))
-
+    def requisitar(self, metodo, caminho, corpo=None, headers=None, **k):
         class R:
             pass
         r = R()
+        if caminho.startswith('/user-products/'):
+            up = caminho.split('/')[2]
+            assert headers == {'x-version': '7'} and corpo['locations'][0]['store_id'] == 's'
+            self.puts.append((up, corpo['locations'][0]['quantity']))
+            if up in self.recusa:
+                r.status_code, r.text, r.json = 400, '', lambda: {'message': 'estoque recusado'}
+                return r
+            self.estoques[up] = corpo['locations'][0]['quantity']
+            r.status_code, r.text = 200, '{}'
+            return r
+        anuncio = caminho.split('/')[-1]
+        valor = corpo['sale_terms'][0]['value_name']
+        self.puts.append((anuncio, valor))
         if anuncio in self.recusa:
             r.status_code, r.text = 400, ''
             r.json = lambda: {'message': 'recusado', 'cause': [{'message': 'item em promoção'}]}
@@ -121,10 +152,10 @@ class ML:
         return r
 
 
-def _item(up, prazo=None, full=False):
+def _item(up, prazo=None, full=False, flex=False, status='active'):
     termos = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': prazo}}] if prazo else []
-    return {'user_product_id': up, 'title': up, 'sale_terms': termos,
-            'shipping': {'logistic_type': 'fulfillment' if full else 'drop_off', 'tags': []}}
+    return {'user_product_id': up, 'title': up, 'sale_terms': termos, 'status': status,
+            'shipping': {'logistic_type': 'fulfillment' if full else 'drop_off', 'tags': ['self_service_in'] if flex else []}}
 
 
 @pytest.fixture()
@@ -132,7 +163,8 @@ def cenario(monkeypatch):
     monkeypatch.setattr(rodada, 'avisar', lambda *a: None)
     ferias = {'id': 1, 'conta': 'loja', 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10}
     ml = ML({'MLB1': _item('UP1'), 'MLB2': _item('UP1'), 'MLB3': _item('UP2', prazo=30), 'MLB4': _item('UP3', full=True),
-             'MLB5': _item('UP4')}, recusa={'MLB5'})
+             'MLB5': _item('UP4'), 'MLB6': _item('UP5', flex=True), 'MLB7': _item('UP6', status='paused')},
+            recusa={'MLB5'}, estoques={'UP1': 300, 'UP2': 300, 'UP3': 300, 'UP4': 300, 'UP5': 97, 'UP6': 0})
     return Banco(ferias), ml
 
 
@@ -141,10 +173,14 @@ def test_ciclo_completo(cenario):
     dia1 = date(2026, 12, 11)
     r = rodada.rodar(ml, banco, 'loja', dia=dia1)
     assert banco.locks[:2] == ['ml_ferias:loja', ('atual', 'loja')]
-    assert r == {'ferias': 1, 'conta': 'loja', 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 4, 'atualizados': 1, 'iguais': 1,
-                 'pulados': 1, 'falhas': 1}
-    assert banco.ferias['status'] == 'ativa'
-    assert ml.puts == [('MLB1', '10 dias'), ('MLB5', '10 dias')]  # um PUT por produto; o prazo 30 não baixa; Full fica fora
+    assert r == {'ferias': 1, 'conta': 'loja', 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 5, 'atualizados': 1,
+                 'iguais': 1, 'zerados': 2, 'repostos': 0, 'falhas': 1}
+    assert banco.ferias['status'] == 'ativa' and set(ml.buscas) == {'active'}  # pausados nem são buscados
+    # um PUT por produto; o prazo 30 não baixa; Full e Flex sem prazo e com o estoque local em 0; o pausado fica fora
+    assert ml.puts == [('MLB1', '10 dias'), ('UP3', 0), ('MLB5', '10 dias'), ('UP5', 0)]
+    assert ml.estoques == {'UP1': 300, 'UP2': 300, 'UP3': 0, 'UP4': 300, 'UP5': 0, 'UP6': 0}
+    assert banco.produtos['UP5']['tipo'] == 'zerar' and banco.produtos['UP5']['estoque_original'] == 97
+    assert 'UP6' not in banco.produtos
     assert banco.produtos['UP2'] == {**banco.produtos['UP2'], 'original': 30, 'atual': 30}
     assert banco.produtos['UP4']['erro'] == 'HTTP 400: recusado (item em promoção)' and banco.produtos['UP4']['atual'] is None
 
@@ -157,11 +193,33 @@ def test_ciclo_completo(cenario):
     r = rodada.rodar(ml, banco, 'loja', dia=dia1 + timedelta(days=1))
     assert r['prazo'] == 9 and r['atualizados'] == 2 and banco.produtos['UP2']['atual'] == 30
 
-    # Fim: volta cada produto ao que tinha antes (sem prazo) e encerra
-    r = rodada.rodar(ml, banco, 'loja', dia=dia1 + timedelta(days=10))
-    assert r['prazo'] == 0 and r['atualizados'] == 2 and r['falhas'] == 0
-    assert ml.puts[-2:] == [('MLB1', None), ('MLB5', None)]
+    # Flex zerado fica pausado por falta de estoque (some da busca de ativos), mas recebe o estoque da volta
+    ml.itens['MLB6']['status'] = 'paused'
+    # Volta: tira o prazo, todos recebem o estoque da volta (300) e encerra; um estoque recusado tenta de novo
+    ml.recusa.add('UP2')
+    ml.estoques['UP2'] = 10
+    volta = dia1 + timedelta(days=10)
+    ml.puts.clear()
+    r = rodada.rodar(ml, banco, 'loja', dia=volta)
+    assert r['prazo'] == 0 and r['atualizados'] == 2 and r['repostos'] == 4 and r['falhas'] == 1 and r['estoque_volta'] == 300
+    assert ml.puts[:2] == [('MLB1', None), ('MLB5', None)]
+    assert ml.estoques == {'UP1': 300, 'UP2': 10, 'UP3': 300, 'UP4': 300, 'UP5': 300, 'UP6': 0}  # o pausado UP6 fica fora
+    assert banco.ferias['status'] == 'ativa' and banco.produtos['UP2']['erro'] == 'HTTP 400: estoque recusado'
+    ml.recusa.clear()
+    ml.estoques['UP1'] = 299  # vendeu depois de reposto: não repõe de novo
+    ml.puts.clear()
+    r = rodada.rodar(ml, banco, 'loja', dia=volta)
+    assert ml.puts == [('UP2', 300)] and r['repostos'] == 1 and r['falhas'] == 0 and ml.estoques['UP1'] == 299
     assert banco.ferias['status'] == 'encerrada'
+
+
+def test_volta_sem_estoque_definido_falha(cenario):
+    banco, ml = cenario
+    banco.ferias.update(status='encerrando')
+    banco.estoque_volta = None
+    with pytest.raises(RuntimeError, match='estoque da volta'):
+        rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 12))
+    assert ml.puts == []
 
 
 def test_antes_do_inicio_e_sem_ferias(cenario):
@@ -206,7 +264,7 @@ def api(cliente, monkeypatch):
     return cliente, disparos
 
 
-def _con_com(monkeypatch, atual):
+def _con_com(monkeypatch, atual, estoque_volta=300):
     """atual: {conta: férias em andamento}."""
     gravado = []
 
@@ -221,6 +279,9 @@ def _con_com(monkeypatch, atual):
 
                 def execute(s, sql, a=None):
                     gravado.append((sql, a))
+
+                def fetchone(s):
+                    return {'estoque_volta': estoque_volta} if estoque_volta else None
             return C()
 
     class Abre:
@@ -243,7 +304,8 @@ def test_ativar_valida_e_dispara_so_quando_comeca_hoje(api, monkeypatch):
     assert r.status_code == 409 and disparos == []
     r = cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-12-01', 'fim': '2026-12-05'})
     assert r.get_json() == {'ok': True, 'rodando': True} and disparos == ['mae']
-    assert gravado[0][0].startswith('INSERT INTO ferias') and gravado[0][1][:3] == ['mae', date(2026, 12, 1), 5]
+    insert = [g for g in gravado if g[0].startswith('INSERT INTO ferias ')][0]
+    assert insert[1][:3] == ['mae', date(2026, 12, 1), 5]
     assert cliente.post('/ferias/api/ativar', data={'conta': 'velha', 'inicio': '2026-12-01', 'fim': '2026-12-05'}).status_code == 409
     assert cliente.post('/ferias/api/ativar', data={'conta': 'sumiu', 'inicio': '2026-12-01', 'fim': '2026-12-05'}).status_code == 404
     r = cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-12-10', 'fim': '2027-03-01'})
@@ -286,3 +348,15 @@ def test_agenda_de_hora_em_hora(monkeypatch):
 def test_pagina(cliente):
     html = cliente.get('/ferias/').get_data(as_text=True)
     assert "fetch('/ferias/api/estado'" in html and 'id="contas"' in html and 'href="/ferias/" aria-current="page"' in html
+
+
+def test_estoque_da_volta(api, monkeypatch):
+    cliente, disparos = api
+    gravado = _con_com(monkeypatch, {}, estoque_volta=None)
+    r = cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-12-01', 'fim': '2026-12-05'})
+    assert r.status_code == 400 and 'estoque da volta' in r.get_json()['error']
+    assert cliente.post('/ferias/api/estoque', data={'conta': 'mae', 'estoque': '0'}).status_code == 400
+    assert cliente.post('/ferias/api/estoque', data={'conta': 'mae', 'estoque': 'abc'}).status_code == 400
+    r = cliente.post('/ferias/api/estoque', data={'conta': 'mae', 'estoque': '99'})
+    assert r.get_json() == {'ok': True, 'rodando': False} and disparos == []
+    assert gravado[-1][0].startswith('INSERT INTO ferias_contas') and gravado[-1][1][:2] == ['mae', 99]

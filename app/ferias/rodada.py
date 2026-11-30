@@ -1,7 +1,10 @@
-"""Férias: prazo de disponibilidade (MANUFACTURING_TIME) com contagem regressiva nos anúncios que não são Full.
+"""Férias: prazo de disponibilidade (MANUFACTURING_TIME) com contagem regressiva nos anúncios ativos.
 
-No dia de início o prazo é `dias`; a cada dia cai 1; no dia inicio + dias o prazo sai e as férias terminam.
+No dia de início o prazo é `dias`; a cada dia cai 1; no dia inicio + dias (a volta) o prazo sai e as férias terminam.
 O prazo vale para o user product: um PUT por produto muda todos os anúncios ligados a ele.
+Full e Flex não aceitam prazo: nesses produtos o estoque local (depósito do vendedor) vai a 0 e só o Full vende.
+Na volta, depois de tirar o prazo, todos os produtos recebem o estoque da volta da conta (ferias_contas) no estoque
+local. Anúncios pausados ficam de fora (só entram os que as férias já tinham mexido).
 Cada conta do ML (token do ml-tokens, coluna ferias.conta) tem as suas férias e a sua rodada, com trava própria
 no MySQL (ml_ferias:<conta>). Roda de hora em hora pelo agendador do worker (só trabalha quando o prazo do dia
 ainda não foi gravado) e pelos botões da aba, em segundo plano.
@@ -85,6 +88,10 @@ def gravar_prazo(ml, anuncio, prazo):
         except ValueError:
             ficou = None
         return None if ficou == prazo else 'O ML aceitou, mas o prazo ficou ' + ('vazio' if ficou is None else f'{ficou} dias')
+    return erro_http(r)
+
+
+def erro_http(r):
     try:
         js = r.json() or {}
     except ValueError:
@@ -93,20 +100,55 @@ def gravar_prazo(ml, anuncio, prazo):
     return (f'HTTP {r.status_code}: ' + (js.get('message') or r.text[:200]) + (f' ({causas})' if causas else ''))[:500]
 
 
+def gravar_estoque(ml, up, quantidade):
+    """Põe `quantidade` no estoque local (depósito do vendedor) do user product, sem mexer no Full.
+    Devolve (estoque local de antes, None) se deu certo, ou (antes, mensagem de erro).
+    Token recusado de vez levanta MLError e para a rodada inteira."""
+    if up.startswith('MLB'):
+        return None, 'Anúncio sem user product (modelo antigo): ajuste o estoque no painel'
+    antes = None
+    for _ in range(2):  # 409 = o estoque mudou entre a leitura e a gravação (venda): lê de novo e tenta mais uma vez
+        try:
+            js, cab = ml.get_com_headers(f'/user-products/{up}/stock')
+        except MLError as e:
+            if e.url == 'ml-tokens':
+                raise
+            return antes, f'Estoque: {e}'[:500]
+        versao = next((v for k, v in cab.items() if k.lower() == 'x-version'), None)
+        dep = [l for l in js.get('locations') or [] if l.get('type') == 'seller_warehouse']
+        if len(dep) != 1:
+            return antes, f'O produto tem {len(dep)} depósitos locais: ajuste o estoque no painel'
+        antes = int(dep[0].get('quantity') or 0)
+        if antes == quantidade:
+            return antes, None
+        local = {'store_id': dep[0].get('store_id'), 'network_node_id': dep[0].get('network_node_id'), 'quantity': quantidade}
+        try:
+            r = ml.requisitar('PUT', f'/user-products/{up}/stock/type/seller_warehouse', corpo={'locations': [local]},
+                              headers={'x-version': str(versao)} if versao is not None else None)
+        except MLError as e:
+            if e.status == 'rede':
+                return antes, f'Sem resposta do ML: {e.body}'
+            raise
+        if r.status_code < 300:
+            return antes, None
+        if r.status_code != 409:
+            return antes, erro_http(r)
+    return antes, 'O estoque mudou durante a gravação (venda?): tento de novo na próxima rodada'
+
+
 def produtos_ml(ml, vendedor, so=None):
-    """Anúncios ativos e pausados que não são Full, agrupados por user product."""
+    """Anúncios ativos, agrupados por user product. zerar = tem anúncio Full ou Flex (não aceita prazo)."""
     if so:
         ids = list(so)
     else:
         ids = []
-        for status in ('active', 'paused'):
-            params = {'search_type': 'scan', 'limit': 100, 'status': status}
-            while True:
-                r = ml.get(f'/users/{vendedor}/items/search', params)
-                ids += r.get('results') or []
-                params['scroll_id'] = r.get('scroll_id')
-                if not r.get('results') or not params['scroll_id']:
-                    break
+        params = {'search_type': 'scan', 'limit': 100, 'status': 'active'}  # pausados não vendem: ficam de fora
+        while True:
+            r = ml.get(f'/users/{vendedor}/items/search', params)
+            ids += r.get('results') or []
+            params['scroll_id'] = r.get('scroll_id')
+            if not r.get('results') or not params['scroll_id']:
+                break
         if not ids:
             raise RuntimeError('A busca de anúncios do ML voltou vazia')
     ids = list(dict.fromkeys(ids))
@@ -116,15 +158,15 @@ def produtos_ml(ml, vendedor, so=None):
         if not it or not it.get('id'):
             continue
         p = produtos.setdefault(it.get('user_product_id') or it['id'], {'anuncios': [], 'titulo': None, 'prazo': None,
-                                                                        'pular': False})
+                                                                        'zerar': False})
         p['anuncios'].append(it['id'])
         if p['titulo'] is None:
             p['titulo'] = str(it.get('title') or '')[:255]
         if p['prazo'] is None:
             p['prazo'] = prazo_item(it)
-        # Full e Flex não aceitam prazo: o produto inteiro fica de fora
+        # Full e Flex não aceitam prazo: o produto inteiro fica sem prazo e com o estoque local em 0
         envio = it.get('shipping') or {}
-        p['pular'] = p['pular'] or envio.get('logistic_type') == 'fulfillment' or 'self_service_in' in (envio.get('tags') or [])
+        p['zerar'] = p['zerar'] or envio.get('logistic_type') == 'fulfillment' or 'self_service_in' in (envio.get('tags') or [])
     return produtos
 
 
@@ -140,13 +182,16 @@ def avisar(f, dia, alvo_, r, erro):
     if erro is not None:
         titulo, texto = f'{nome}: a rodada falhou', erro
     elif alvo_ == 0:
-        titulo = f'{nome}: prazo não saiu de todos os anúncios' if r['falhas'] else f'{nome}: férias encerradas'
-        texto = (f"Faltam {r['falhas']} produto(s) para tirar o prazo. Tento de novo na próxima hora (até {TENTATIVAS_DIA} rodadas por dia)."
-                 if r['falhas'] else f"Prazo tirado de {r['atualizados']} produto(s). Os anúncios voltaram ao normal.")
+        titulo = f'{nome}: a volta ficou incompleta' if r['falhas'] else f'{nome}: férias encerradas'
+        texto = (f"Prazo tirado de {r['atualizados']} produto(s) · estoque local {r.get('estoque_volta')} em "
+                 f"{r['repostos']} produto(s) · falhas: {r['falhas']}")
+        texto += (f'\nTento de novo na próxima hora (até {TENTATIVAS_DIA} rodadas por dia).' if r['falhas']
+                  else '\nOs anúncios voltaram ao normal.')
     else:
         titulo = f"{nome}: prazo de hoje {alvo_} {'dia' if alvo_ == 1 else 'dias'}"
         texto = (f'Volta em {curta(volta)} (o prazo sai nesse dia).\n'
-                 f"Atualizados: {r['atualizados']} · já estavam certos: {r['iguais']} · fora (Full/Flex): {r['pulados']} · falhas: {r['falhas']}")
+                 f"Atualizados: {r['atualizados']} · já estavam certos: {r['iguais']} · Full/Flex com estoque local 0: "
+                 f"{r['zerados']} · falhas: {r['falhas']}")
         if r['falhas']:
             texto += f'\nTento de novo na próxima hora (até {TENTATIVAS_DIA} rodadas por dia).'
     embed = {'title': titulo, 'description': texto, 'color': 0xEF4444 if agir else (0x10B981 if alvo_ == 0 else 0x3B82F6),
@@ -198,13 +243,14 @@ def _rodar(ml, con, conta, so, dia, forcar, teste, com_discord):
         cur.execute('INSERT INTO ferias_rodadas (ferias_id, dia, prazo, inicio) VALUES (%s, %s, %s, %s)',
                     [f['id'], dia, alvo_, agora()])
         rodada = cur.lastrowid
-    r = {'total': 0, 'feitos': 0, 'atualizados': 0, 'iguais': 0, 'pulados': 0, 'falhas': 0}
+    r = {'total': 0, 'feitos': 0, 'atualizados': 0, 'iguais': 0, 'zerados': 0, 'repostos': 0, 'falhas': 0}
 
     def progresso(final=False):
         if rodada and (final or r['feitos'] % 10 == 0):
-            cur.execute('UPDATE ferias_rodadas SET total = %s, feitos = %s, atualizados = %s, iguais = %s, pulados = %s, '
-                        'falhas = %s WHERE id = %s', [r['total'], r['feitos'], r['atualizados'], r['iguais'], r['pulados'],
-                                                      r['falhas'], rodada])
+            cur.execute('UPDATE ferias_rodadas SET total = %s, feitos = %s, atualizados = %s, iguais = %s, zerados = %s, '
+                        'repostos = %s, falhas = %s WHERE id = %s',
+                        [r['total'], r['feitos'], r['atualizados'], r['iguais'], r['zerados'], r['repostos'], r['falhas'],
+                         rodada])
 
     def grava(up, anuncios_json, titulo, original, atual_, erro):
         cur.execute('INSERT INTO ferias_produtos (ferias_id, user_product, anuncios, titulo, original, atual, atualizado_em, erro) '
@@ -212,15 +258,42 @@ def _rodar(ml, con, conta, so, dia, forcar, teste, com_discord):
                     'titulo = VALUES(titulo), atual = VALUES(atual), atualizado_em = VALUES(atualizado_em), erro = VALUES(erro)',
                     [f['id'], up, anuncios_json, titulo, original, atual_, agora(), erro])
 
+    def grava_estoque(up, tipo, anuncios_json, titulo, antes, atual_, erro, reposto=False):
+        """O estoque de antes das férias fica guardado na 1ª vez; reposto marca quem já recebeu o estoque da volta."""
+        cur.execute('INSERT INTO ferias_produtos (ferias_id, user_product, tipo, anuncios, titulo, estoque_original, '
+                    'estoque_atual, reposto_em, atualizado_em, erro) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) '
+                    'ON DUPLICATE KEY UPDATE anuncios = VALUES(anuncios), titulo = VALUES(titulo), '
+                    'estoque_original = COALESCE(estoque_original, VALUES(estoque_original)), '
+                    'estoque_atual = VALUES(estoque_atual), reposto_em = COALESCE(VALUES(reposto_em), reposto_em), '
+                    'atualizado_em = VALUES(atualizado_em), erro = VALUES(erro)',
+                    [f['id'], up, tipo, anuncios_json, titulo, antes, atual_, agora() if reposto else None, agora(), erro])
+
     try:
         if alvo_ == 0:
-            # Fim: volta cada produto ao prazo que tinha antes (ou sem prazo)
-            lista = db.consultar(con, 'SELECT * FROM ferias_produtos WHERE ferias_id = %s AND NOT (atual <=> original)', [f['id']])
+            # Volta: primeiro cada produto volta ao prazo que tinha antes (ou sem prazo)...
+            volta = db.um(con, 'SELECT estoque_volta FROM ferias_contas WHERE conta = %s', [conta])
+            if not volta:
+                raise RuntimeError('Defina o estoque da volta desta conta na aba Férias')
+            r['estoque_volta'] = estoque = int(volta['estoque_volta'])
+            registrados = db.consultar(con, 'SELECT * FROM ferias_produtos WHERE ferias_id = %s', [f['id']])
             if teste:
-                lista = [p for p in lista if set(json.loads(p['anuncios'])) & set(so)]
-            r['total'] = len(lista)
+                registrados = [p for p in registrados if set(json.loads(p['anuncios'])) & set(so)]
+            prazos = [p for p in registrados if p['tipo'] == 'prazo' and p['atual'] != p['original']]
+            # ...depois todos os produtos recebem o estoque da volta: os ativos agora e os que as férias mexeram
+            # (um Flex zerado fica pausado por falta de estoque e volta a vender com o estoque novo)
+            repor = {up: {'anuncios': p['anuncios'], 'titulo': p['titulo'], 'novo': True}
+                     for up, p in produtos_ml(ml, str(ml.uid), so).items()}
+            for p in registrados:
+                repor[p['user_product']] = {'anuncios': p['anuncios'], 'titulo': p['titulo'], 'novo': False,
+                                            'reposto': p['reposto_em'] is not None}
+            for up, p in repor.items():
+                if isinstance(p['anuncios'], list):
+                    p['anuncios'] = json.dumps(p['anuncios'])
+            repor = {up: p for up, p in repor.items() if not p.get('reposto')}
+            r['total'] = len(prazos) + len(repor)
             progresso(True)
-            for p in lista:
+            erro_prazo = {}  # o erro do prazo não some quando o estoque do mesmo produto dá certo
+            for p in prazos:
                 anuncios = json.loads(p['anuncios'])
                 original = None if p['original'] is None else int(p['original'])
                 erro = gravar_prazo(ml, anuncios[0], original)
@@ -230,7 +303,15 @@ def _rodar(ml, con, conta, so, dia, forcar, teste, com_discord):
                 else:
                     cur.execute('UPDATE ferias_produtos SET erro = %s WHERE ferias_id = %s AND user_product = %s',
                                 [erro, f['id'], p['user_product']])
+                    erro_prazo[p['user_product']] = erro
                     r['falhas'] += 1
+                r['feitos'] += 1
+                progresso()
+            for up, p in repor.items():
+                antes, erro = gravar_estoque(ml, up, estoque)
+                grava_estoque(up, 'repor', p['anuncios'], p['titulo'], None if not p['novo'] else antes,
+                              estoque if erro is None else antes, erro or erro_prazo.get(up), reposto=erro is None)
+                r['repostos' if erro is None else 'falhas'] += 1
                 r['feitos'] += 1
                 progresso()
         else:
@@ -245,14 +326,17 @@ def _rodar(ml, con, conta, so, dia, forcar, teste, com_discord):
                     if agora_['status'] != f['status'] or int(agora_['dias']) != int(f['dias']):
                         raise Interrompida('Interrompida: as férias foram alteradas pela tela')
                 r['feitos'] += 1
-                if p['pular']:
-                    r['pulados'] += 1
+                anuncios_json = json.dumps(p['anuncios'])
+                if p['zerar']:
+                    # Full e Flex: sem prazo; o estoque local vai a 0 e só o Full vende
+                    antes, erro = gravar_estoque(ml, up, 0)
+                    grava_estoque(up, 'zerar', anuncios_json, p['titulo'], antes, 0 if erro is None else antes, erro)
+                    r['zerados' if erro is None else 'falhas'] += 1
                     progresso()
                     continue
                 # O prazo que o produto já tinha antes das férias é guardado na 1ª vez que ele aparece
                 original = p['prazo'] if up not in originais else (None if originais[up] is None else int(originais[up]))
                 desejado = max(alvo_, original or 0)  # nunca baixa um prazo maior que já existia
-                anuncios_json = json.dumps(p['anuncios'])
                 if p['prazo'] == desejado:
                     grava(up, anuncios_json, p['titulo'], original, desejado, None)
                     r['iguais'] += 1

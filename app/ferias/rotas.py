@@ -16,6 +16,7 @@ from app import config, db, ml
 from app.ferias import contas, rodada
 
 EM_ANDAMENTO = ('agendada', 'ativa', 'encerrando')
+MAX_ESTOQUE = 9999
 
 
 def _texto(valor):
@@ -89,16 +90,21 @@ def estado(con, conta):
     f = rodada.atual(con, conta) or db.um(con, 'SELECT * FROM ferias WHERE conta = %s ORDER BY id DESC LIMIT 1', [conta])
     rodadas, erros, resumo = [], [], None
     if f:
-        rodadas = db.consultar(con, 'SELECT id, dia, prazo, inicio, fim, total, feitos, atualizados, iguais, pulados, falhas, erro '
+        rodadas = db.consultar(con, 'SELECT id, dia, prazo, inicio, fim, total, feitos, atualizados, iguais, pulados, zerados, '
+                                    'repostos, falhas, erro '
                                     'FROM ferias_rodadas WHERE ferias_id = %s ORDER BY id DESC LIMIT 30', [f['id']])
-        erros = db.consultar(con, 'SELECT user_product, anuncios, titulo, original, atual, erro FROM ferias_produtos '
+        erros = db.consultar(con, 'SELECT user_product, tipo, anuncios, titulo, original, atual, estoque_atual, erro '
+                                  'FROM ferias_produtos '
                                   'WHERE ferias_id = %s AND erro IS NOT NULL ORDER BY titulo LIMIT 200', [f['id']])
-        res = db.um(con, 'SELECT COUNT(*) AS produtos, SUM(atual IS NOT NULL) AS com_prazo, SUM(original IS NOT NULL) AS com_original '
+        res = db.um(con, 'SELECT COUNT(*) AS produtos, SUM(atual IS NOT NULL) AS com_prazo, SUM(original IS NOT NULL) AS com_original, '
+                         "SUM(tipo = 'zerar' AND estoque_atual = 0) AS zerados, SUM(reposto_em IS NOT NULL) AS repostos "
                          'FROM ferias_produtos WHERE ferias_id = %s', [f['id']])
         resumo = {k: int(v or 0) for k, v in res.items()}
     lista, aviso = lista_contas(con)
+    volta = db.um(con, 'SELECT estoque_volta FROM ferias_contas WHERE conta = %s', [conta])
     return {
-        'conta': conta, 'contas': lista, 'avisoContas': aviso,
+        'conta': conta, 'contas': lista, 'avisoContas': aviso, 'estoqueVolta': int(volta['estoque_volta']) if volta else None,
+        'maxEstoque': MAX_ESTOQUE,
         'hoje': rodada.hoje().isoformat(), 'maxDias': rodada.MAX_DIAS, 'ferias': _linha(f), 'resumo': resumo,
         'rodadas': [_linha(r) for r in rodadas],
         'erros': [{**p, 'anuncios': json.loads(p['anuncios'])} for p in erros],
@@ -112,6 +118,8 @@ def ativar(con, c):
         raise Recusado(f"A conta {c['conta']} não está mais no ml-tokens.", 409)
     if rodada.atual(con, c['conta']):
         raise Recusado('Já existem férias em andamento nesta conta. Encerre ou cancele antes.', 409)
+    if not db.um(con, 'SELECT estoque_volta FROM ferias_contas WHERE conta = %s', [c['conta']]):
+        raise Recusado('Defina antes o estoque da volta desta conta.')
     inicio = _data('inicio')
     if inicio is None or inicio < rodada.hoje():
         raise Recusado('Data de início inválida (hoje ou depois).')
@@ -156,7 +164,22 @@ def rodar(con, c):
     return True
 
 
-ACOES = {'ativar': ativar, 'alterar': alterar, 'encerrar': encerrar, 'rodar': rodar}
+def estoque(con, c):
+    """Estoque local que todos os produtos da conta recebem na volta (vale também para as férias em andamento)."""
+    try:
+        valor = int(str(request.form.get('estoque') or '').strip())
+    except ValueError:
+        valor = -1
+    if not 1 <= valor <= MAX_ESTOQUE:
+        raise Recusado(f'Estoque da volta inválido (de 1 a {MAX_ESTOQUE}).')
+    with con.cursor() as cur:
+        cur.execute('INSERT INTO ferias_contas (conta, estoque_volta, atualizado_em) VALUES (%s, %s, %s) '
+                    'ON DUPLICATE KEY UPDATE estoque_volta = VALUES(estoque_volta), atualizado_em = VALUES(atualizado_em)',
+                    [c['conta'], valor, rodada.agora()])
+    return False
+
+
+ACOES = {'ativar': ativar, 'alterar': alterar, 'encerrar': encerrar, 'rodar': rodar, 'estoque': estoque}
 
 
 def criar_blueprint():

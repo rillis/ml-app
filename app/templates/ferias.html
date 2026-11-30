@@ -14,9 +14,15 @@
         <!-- Conta do ML: cada uma tem as suas férias -->
         <nav id="contas" class="flex flex-wrap gap-2 mb-2" aria-label="Conta"></nav>
         <p id="avisoContas" class="hidden text-xs text-amber-300 mb-2"></p>
-        <div class="mb-6"></div>
+        <form id="formEstoque" class="flex flex-wrap items-end gap-3 mt-4 mb-6" onsubmit="salvarEstoque(event)">
+            <label class="text-sm text-gray-400 flex flex-col gap-1" title="Na volta, todos os produtos ativos recebem esse estoque local. O estoque Full não muda.">Estoque local na volta
+                <input id="estoqueVolta" type="number" min="1" step="1" inputmode="numeric" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-32" oninput="estoqueEditado = true">
+            </label>
+            <button id="btnEstoque" type="submit" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-60 disabled:cursor-wait">💾 Salvar</button>
+            <span id="estoqueTexto" class="text-xs text-gray-500 pb-2"></span>
+        </form>
 
-        <p class="text-xs text-gray-500 mb-6">Em vez de pausar os anúncios (modo férias do ML), coloca prazo de disponibilidade em todos os anúncios ativos e pausados que não são Full, com contagem regressiva: no dia do início o prazo é o total de dias até o dia final e cai 1 a cada meia-noite; no dia final o prazo é 1. No dia seguinte (a volta) o prazo sai e as férias terminam. O prazo vale para o produto: anúncios ligados (Clássico e Premium) mudam juntos. Produtos ligados a um anúncio Full ou com Flex ficam de fora. Se um produto já tinha prazo maior, ele é mantido e volta ao original no fim. Anúncios novos entram na rodada do dia seguinte. Cada conta tem as suas férias: escolha a conta acima.</p>
+        <p class="text-xs text-gray-500 mb-6">Em vez de pausar os anúncios (modo férias do ML), coloca prazo de disponibilidade em todos os anúncios ativos, com contagem regressiva: no dia do início o prazo é o total de dias até o dia final e cai 1 a cada meia-noite; no dia final o prazo é 1. No dia seguinte (a volta) o prazo sai e as férias terminam. O prazo vale para o produto: anúncios ligados (Clássico e Premium) mudam juntos. Produtos ligados a um anúncio Full ou com Flex não aceitam prazo: neles o estoque local vai a 0 e só o Full vende. Na volta, todos os produtos recebem o estoque local da volta da conta (o Full não muda). Anúncios pausados ficam de fora. Se um produto já tinha prazo maior, ele é mantido e volta ao original no fim. Anúncios novos entram na rodada do dia seguinte. Cada conta tem as suas férias: escolha a conta acima.</p>
 
         <!-- Sem férias em andamento -->
         <section id="cartaoNovo" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
@@ -91,7 +97,8 @@
                             <th class="text-right font-medium py-2 px-2 sm:px-3">Prazo</th>
                             <th class="text-right font-medium py-2 px-2 sm:px-3" title="Produtos com o prazo gravado nesta rodada">Gravados</th>
                             <th class="text-right font-medium py-2 px-2 sm:px-3 hidden sm:table-cell" title="Já estavam com o prazo certo">Iguais</th>
-                            <th class="text-right font-medium py-2 px-2 sm:px-3 hidden sm:table-cell" title="Ligados a Full ou Flex">Fora</th>
+                            <th class="text-right font-medium py-2 px-2 sm:px-3 hidden sm:table-cell" title="Full ou Flex com o estoque local em 0">Zerados</th>
+                            <th class="text-right font-medium py-2 px-2 sm:px-3 hidden sm:table-cell" title="Receberam o estoque da volta">Repostos</th>
                             <th class="text-right font-medium py-2 pl-2 sm:pl-3">Falhas</th>
                         </tr>
                     </thead>
@@ -104,6 +111,7 @@
 <script>
 let estado = null;
 let timer = null;
+let estoqueEditado = false;
 let conta = new URLSearchParams(location.search).get('conta') || localStorage.getItem('ferias.conta') || '';
 let rapidoAte = 0; // depois de disparar uma rodada, consulta rápido até ela aparecer
 
@@ -195,7 +203,8 @@ function trocarConta(nova) {
     conta = nova;
     localStorage.setItem('ferias.conta', conta);
     history.replaceState(null, '', '?conta=' + encodeURIComponent(conta));
-    ['inicio', 'fim'].forEach(id => { document.getElementById(id).value = ''; });
+    ['inicio', 'fim', 'estoqueVolta'].forEach(id => { document.getElementById(id).value = ''; });
+    estoqueEditado = false;
     fecharFim();
     carregar();
 }
@@ -203,6 +212,12 @@ function trocarConta(nova) {
 function renderizar() {
     const { ferias: f, hoje, rodadas, erros, resumo } = estado;
     renderizarContas();
+    const campoEstoque = document.getElementById('estoqueVolta');
+    campoEstoque.max = estado.maxEstoque;
+    if (!estoqueEditado && document.activeElement !== campoEstoque) campoEstoque.value = estado.estoqueVolta ?? '';
+    document.getElementById('estoqueTexto').textContent = estado.estoqueVolta
+        ? `Na volta, todos os produtos ativos de ${rotuloConta()} ficam com ${estado.estoqueVolta} no estoque local (o Full não muda).`
+        : 'Defina o estoque local que todos os produtos recebem na volta (obrigatório para ativar).';
     const emAndamento = f && ['agendada', 'ativa', 'encerrando'].includes(f.status);
     document.getElementById('cartaoNovo').classList.toggle('hidden', emAndamento);
     document.getElementById('cartaoAtual').classList.toggle('hidden', !emAndamento);
@@ -233,6 +248,7 @@ function renderizar() {
             : f.status === 'encerrando' ? 'Tirando o prazo dos anúncios' : `Prazo de hoje: ${plural(prazoHoje, 'dia', 'dias')}`;
         const detalhe = [`Início ${dataSemana(f.inicio)}`, `dia final ${dataSemana(somarDias(volta, -1))}`, `prazo sai ${dataSemana(volta)}`];
         if (resumo && resumo.produtos) detalhe.push(`${plural(resumo.com_prazo, 'produto', 'produtos')} com prazo agora`);
+        if (resumo && resumo.zerados) detalhe.push(`${plural(resumo.zerados, 'Full/Flex', 'Full/Flex')} com estoque local 0`);
         document.getElementById('atualDetalhe').textContent = detalhe.join(' · ');
         chips(document.getElementById('contagem'), f.inicio, dias, hoje);
 
@@ -258,7 +274,7 @@ function renderizar() {
     document.getElementById('tabelaErros').innerHTML = erros.map(p => `<tr class="border-b border-gray-700/60 align-top">
         <td class="py-2 pr-3"><div class="text-gray-200">${p.anuncios.map(a => `<a class="hover:text-blue-400" target="_blank" rel="noopener" href="https://produto.mercadolivre.com.br/MLB-${esc(a.replace(/^MLB/, ''))}">${esc(a)}</a>`).join(', ')}</div>
             <div class="text-xs text-gray-500">${esc(p.titulo)}</div></td>
-        <td class="py-2 px-3 text-right whitespace-nowrap">${p.atual === null ? '—' : plural(+p.atual, 'dia', 'dias')}</td>
+        <td class="py-2 px-3 text-right whitespace-nowrap">${p.tipo === 'prazo' ? (p.atual === null ? '—' : plural(+p.atual, 'dia', 'dias')) : (p.estoque_atual === null ? '—' : `estoque ${p.estoque_atual}`)}</td>
         <td class="py-2 pl-3 text-red-300 text-xs">${esc(p.erro)}</td></tr>`).join('');
 
     document.getElementById('cartaoRodadas').classList.toggle('hidden', !rodadas.length);
@@ -267,7 +283,8 @@ function renderizar() {
         <td class="py-2 px-2 sm:px-3 text-right">${+r.prazo === 0 ? 'tirar' : plural(+r.prazo, 'dia', 'dias')}</td>
         <td class="py-2 px-2 sm:px-3 text-right">${r.atualizados}</td>
         <td class="py-2 px-2 sm:px-3 text-right hidden sm:table-cell text-gray-400">${r.iguais}</td>
-        <td class="py-2 px-2 sm:px-3 text-right hidden sm:table-cell text-gray-400">${r.pulados}</td>
+        <td class="py-2 px-2 sm:px-3 text-right hidden sm:table-cell text-gray-400">${+r.zerados || +r.pulados}</td>
+        <td class="py-2 px-2 sm:px-3 text-right hidden sm:table-cell text-gray-400">${r.repostos}</td>
         <td class="py-2 pl-2 sm:pl-3 text-right ${+r.falhas ? 'text-red-400 font-semibold' : 'text-gray-400'}">${r.falhas}</td></tr>`).join('');
 
     agendar(rodando || Date.now() < rapidoAte ? 3000 : 60000);
@@ -326,10 +343,11 @@ function ativar() {
     const fim = document.getElementById('fim').value;
     const dias = inicio && fim ? diasAte(inicio, fim) : 0;
     if (!inicio || inicio < estado.hoje || dias < 1 || dias > estado.maxDias) { ML.toast('Confira o início e o dia final.', 'aviso'); return; }
+    if (!estado.estoqueVolta) { ML.toast('Defina e salve o estoque local na volta antes de ativar.', 'aviso'); document.getElementById('estoqueVolta').focus(); return; }
     comBotao('btnAtivar', async () => {
         const agora = inicio === estado.hoje;
         const ok = await ML.confirmar(
-            `Conta ${rotuloConta()}: ${agora ? 'agora' : 'em ' + dataSemana(inicio)} todos os anúncios que não são Full recebem ${plural(dias, 'dia', 'dias')} de prazo de disponibilidade, caindo 1 por dia até 1 em ${dataSemana(fim)}; o prazo sai ${dataSemana(somarDias(fim, 1))}. Os anúncios continuam ativos.`,
+            `Conta ${rotuloConta()}: ${agora ? 'agora' : 'em ' + dataSemana(inicio)} todos os anúncios que não são Full recebem ${plural(dias, 'dia', 'dias')} de prazo de disponibilidade, caindo 1 por dia até 1 em ${dataSemana(fim)}; o prazo sai ${dataSemana(somarDias(fim, 1))}. Full e Flex ficam com o estoque local em 0. Na volta, todos os produtos ficam com ${estado.estoqueVolta} no estoque local. Os anúncios continuam ativos.`,
             { titulo: 'Ativar férias', textoConfirmar: agora ? 'Ativar agora' : 'Agendar' });
         if (!ok) return;
         await enviar('ativar', { inicio, fim });
@@ -376,11 +394,22 @@ function encerrar() {
         const agendada = estado.ferias.status === 'agendada';
         const ok = await ML.confirmar(agendada
             ? `Cancelar as férias agendadas da conta ${rotuloConta()}? Nenhum anúncio foi mexido ainda.`
-            : `Tirar o prazo de todos os anúncios da conta ${rotuloConta()} agora? Produtos que já tinham prazo antes das férias voltam ao prazo original.`,
+            : `Tirar o prazo de todos os anúncios da conta ${rotuloConta()} agora e pôr ${estado.estoqueVolta ?? '?'} no estoque local de todos os produtos? Produtos que já tinham prazo antes das férias voltam ao prazo original.`,
             { titulo: agendada ? 'Cancelar férias' : 'Encerrar férias', textoConfirmar: agendada ? 'Cancelar férias' : 'Encerrar agora', perigo: true });
         if (!ok) return;
         await enviar('encerrar');
         ML.toast(agendada ? 'Férias canceladas.' : 'Encerrando: tirando o prazo dos anúncios.', 'sucesso');
+    });
+}
+
+function salvarEstoque(e) {
+    e.preventDefault();
+    const valor = +document.getElementById('estoqueVolta').value;
+    if (!Number.isInteger(valor) || valor < 1 || valor > estado.maxEstoque) { ML.toast(`Estoque da volta de 1 a ${estado.maxEstoque}.`, 'aviso'); return; }
+    comBotao('btnEstoque', async () => {
+        await enviar('estoque', { estoque: valor });
+        estoqueEditado = false;
+        ML.toast(`Estoque da volta de ${rotuloConta()}: ${valor}.`, 'sucesso');
     });
 }
 

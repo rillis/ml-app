@@ -101,14 +101,25 @@ CREATE TABLE IF NOT EXISTS ml_vendas.ferias (
     KEY conta_status (conta, status)
 );
 
+-- Estoque local que todos os produtos da conta recebem na volta das férias
+CREATE TABLE IF NOT EXISTS ml_vendas.ferias_contas (
+    conta VARCHAR(40) PRIMARY KEY,
+    estoque_volta SMALLINT UNSIGNED NOT NULL,
+    atualizado_em DATETIME NOT NULL
+);
+
 -- Um registro por user product (o prazo vale para todos os anúncios ligados a ele)
 CREATE TABLE IF NOT EXISTS ml_vendas.ferias_produtos (
     ferias_id INT NOT NULL,
     user_product VARCHAR(30) NOT NULL,
+    tipo ENUM('prazo', 'zerar', 'repor') NOT NULL DEFAULT 'prazo', -- prazo; zerar = Full/Flex (estoque local 0); repor = só o estoque da volta
     anuncios JSON NOT NULL,          -- ["MLB...", ...]
     titulo VARCHAR(255) NOT NULL DEFAULT '',
     original SMALLINT UNSIGNED NULL, -- prazo que já existia antes das férias (volta no fim)
     atual SMALLINT UNSIGNED NULL,    -- último prazo gravado pelas férias (NULL = sem prazo)
+    estoque_original INT NULL,       -- estoque local antes das férias (Full e Flex)
+    estoque_atual INT NULL,          -- último estoque local gravado pelas férias
+    reposto_em DATETIME NULL,        -- quando recebeu o estoque da volta
     atualizado_em DATETIME NULL,
     erro VARCHAR(500) NULL,
     PRIMARY KEY (ferias_id, user_product)
@@ -126,7 +137,9 @@ CREATE TABLE IF NOT EXISTS ml_vendas.ferias_rodadas (
     feitos INT NOT NULL DEFAULT 0,      -- produtos já conferidos (progresso)
     atualizados INT NOT NULL DEFAULT 0,
     iguais INT NOT NULL DEFAULT 0,
-    pulados INT NOT NULL DEFAULT 0,     -- ligados a um anúncio Full ou com Flex
+    pulados INT NOT NULL DEFAULT 0,     -- (antigo) ligados a um anúncio Full ou com Flex
+    zerados INT NOT NULL DEFAULT 0,     -- Full/Flex com o estoque local em 0
+    repostos INT NOT NULL DEFAULT 0,    -- produtos que receberam o estoque da volta
     falhas INT NOT NULL DEFAULT 0,
     erro VARCHAR(500) NULL,
     KEY (ferias_id, dia)

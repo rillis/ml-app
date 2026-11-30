@@ -93,11 +93,13 @@ mysql < sql/migracoes/2026-11-18-anuncios-extintos.sql
 
 ## Férias (`/ferias/`)
 
-O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba põe prazo de disponibilidade (`MANUFACTURING_TIME`) em todos os anúncios ativos e pausados que não são Full, e o prazo cai 1 por dia. Exemplo: do dia 1 ao dia 10, o prazo é 10 no dia 1, 6 no dia 5 e 1 no dia 10. No dia 11 o prazo sai e as férias terminam.
+O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba põe prazo de disponibilidade (`MANUFACTURING_TIME`) em todos os anúncios ativos, e o prazo cai 1 por dia. Anúncios pausados ficam de fora. Exemplo: do dia 1 ao dia 10, o prazo é 10 no dia 1, 6 no dia 5 e 1 no dia 10. No dia 11 o prazo sai e as férias terminam.
 
 - Começa hoje (grava na hora) ou num dia futuro (começa na rodada da meia-noite). Máximo de 60 dias contando o início, que é o limite do ML.
 - Dá para mudar o dia final, encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
-- O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium). Produtos ligados a anúncio Full ou com Flex ficam de fora.
+- O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium).
+- Produtos ligados a anúncio Full ou com Flex não aceitam prazo: no início das férias o estoque local (depósito do vendedor) deles vai a 0 e só o estoque Full continua vendendo.
+- Na volta, depois de tirar o prazo, todos os produtos recebem o **estoque local da volta** da conta, definido na aba (o Full não muda). Isso vale para os ativos e para os que as férias mexeram (um Flex zerado fica pausado por falta de estoque e volta a vender). O "Encerrar agora" faz o mesmo. Sem o estoque da volta definido, a aba não deixa ativar.
 - Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
 - Cada conta do ML tem as suas férias, independentes. As contas são os tokens do ml-tokens, escolhidas no seletor do topo da aba. O mesmo vendedor com dois tokens aparece uma vez só, pelo `ML_TOKEN_NOME`. Conta nova no ml-tokens aparece sozinha na aba.
 
@@ -107,6 +109,7 @@ A rodada (`app/ferias/rodada.py`) roda de hora em hora pelo agendador do worker,
 docker exec ml-app python -m app.ferias --conta=<token> --so=MLB0000000001 --hoje=2026-12-01   # teste: grava o prazo só nesses anúncios, sem gravar rodada nem avisar
 mysql < sql/migracoes/2026-11-27-ferias.sql
 mysql < sql/migracoes/2026-11-30-ferias-contas.sql   # férias por conta (as que já existiam ficam com a conta padrão)
+mysql < sql/migracoes/2026-11-30-ferias-estoque.sql  # estoque da volta por conta e estoque local zerado no Full/Flex
 ```
 
 ## Margem (`/margem/`)
