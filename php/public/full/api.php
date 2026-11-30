@@ -4,7 +4,7 @@ require __DIR__ . '/../../src/db.php';
 
 header('Content-Type: application/json');
 
-// O botão Atualizar desta aba usa o mesmo de Vendas (/projecao/api.php?action=atualizar): pedidos e estoque Full juntos.
+// O botão Atualizar desta aba usa o mesmo da Projeção (/projecao/api/atualizar, no Flask): pedidos e estoque Full juntos.
 if (($_GET['action'] ?? '') !== 'dados') {
     http_response_code(400);
     echo json_encode(['error' => 'Ação inválida']);

@@ -45,7 +45,7 @@ def test_processar_menciona_em_cascata(monkeypatch, capsys):
 
 def test_lembrete_sem_critico_nao_envia(monkeypatch):
     monkeypatch.setattr(boletos, 'buscar_dados', lambda: ([], set()))
-    monkeypatch.setattr(boletos.requests, 'post', lambda *a, **k: (_ for _ in ()).throw(AssertionError('enviou')))
+    monkeypatch.setattr(boletos.discord, 'enviar', lambda *a, **k: (_ for _ in ()).throw(AssertionError('enviou')))
     boletos.processar(lembrete=True)
 
 

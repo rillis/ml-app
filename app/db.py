@@ -18,18 +18,19 @@ class ErroBanco(Exception):
     """Não deu para falar com o banco (a página mostra uma mensagem em vez do erro do driver)."""
 
 
-def _abrir(banco):
+def _abrir(banco, autocommit=False):
     try:
         return pymysql.connect(host=config.DB_HOST, port=config.DB_PORT, user=config.DB_USER,
                                password=config.DB_PASS, database=banco, charset='utf8mb4',
-                               cursorclass=pymysql.cursors.DictCursor, connect_timeout=10, autocommit=False)
+                               cursorclass=pymysql.cursors.DictCursor, connect_timeout=10, autocommit=autocommit)
     except pymysql.MySQLError as e:
         raise ErroBanco(f'Erro de conexão com o banco ({banco})') from e
 
 
 @contextmanager
-def conectar(banco):
-    con = _abrir(banco)
+def conectar(banco, autocommit=False):
+    """autocommit=True: cada comando grava na hora (transações só com con.begin() e con.commit())."""
+    con = _abrir(banco, autocommit)
     try:
         yield con
     finally:

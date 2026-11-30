@@ -13,11 +13,12 @@ O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, sã
 | `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | 51014 |
 | `ml-app-php` | Apache + PHP 8.2 com as abas que ainda não foram migradas | só interna |
 
-- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque e Boletos) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão `http://php`) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos e Projeção) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão `http://php`) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
 - O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
 - A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
 - `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
 - Banco: MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`), igual para o PHP e o Python.
+- Mercado Livre: um cliente só (`app/ml.py`) para todo o Python, com o token do ml-tokens, o ping em 401 e as novas tentativas em 429/5xx. O envio ao Discord também é um só (`app/discord.py`).
 
 ## Abas
 
@@ -26,7 +27,7 @@ A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**,
 | Caminho | Onde roda | O que faz | Banco |
 |---|---|---|---|
 | `/dash/` | PHP | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
-| `/projecao/` | PHP | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
+| `/projecao/` | Flask | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
 | `/margem/` | Flask | Custo, margem e preço sugerido de cada anúncio, e o Simulador. A engrenagem ⚙️ abre as tabelas de preço e apelidos e o limite de requisições por segundo | — |
 | `/mudanca/` | Flask | Mudança em massa por planilha: baixar, editar, comparar e aplicar no ML | — |
 | `/clonar/` | Flask | Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto, pela margem alvo | — |
@@ -49,7 +50,7 @@ A tela pede ao `api.php` dois blocos separados:
 - **ML** (`?r=ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas, que vem da API das Etiquetas no Flask (`ETIQUETAS_URL`, padrão `http://app:8000/etiquetas`). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s, para várias abas abertas não repetirem as consultas.
 - O card de etiquetas só fica vermelho em dia útil até as 18h. Em fim de semana, feriado (tabela `ml_boletos.feriados`) ou depois das 18h, fica verde, com o aviso "fora do expediente".
 
-O bloco do ML e a resposta de perguntas rodam pela linha de comando no container do PHP:
+O bloco do ML e a resposta de perguntas rodam pela linha de comando no container do PHP (até a Dash ir para o Flask):
 
 ```bash
 docker exec ml-app-php php /var/www/html/src/dash/ml.php dados --forcar
@@ -59,24 +60,24 @@ docker exec ml-app-php php /var/www/html/src/dash/ml.php dados --forcar
 
 A API do ML só devolve os pedidos dos últimos 12 meses, então o módulo guarda uma cópia no banco `ml_vendas`: um registro por pedido (com o JSON completo do ML na coluna `bruto`) e um por item.
 
-O botão **Atualizar** busca no ML só o que mudou desde a última cópia (`order.date_last_updated`, com 1 h de folga) e grava por cima, pelo id do pedido. Assim entram as vendas novas e as antigas que foram canceladas ou mudaram de status. Com o banco vazio, faz a carga a partir de `VENDAS_INICIO` (padrão `2025-12-01`). O cron do host roda o mesmo Atualizar todo dia às 23:55, para a foto do estoque Full fechar com o estoque do fim do dia.
+A cópia fica em `app/vendas/` (pedidos, estoque Full e anúncios extintos), sem tela própria: a Projeção e o Full leem as tabelas e os dois botões **Atualizar** chamam a mesma cópia. Ela busca no ML só o que mudou desde a última vez (`order.date_last_updated`, com 1 h de folga) e grava por cima, pelo id do pedido. Assim entram as vendas novas e as antigas que foram canceladas ou mudaram de status. Com o banco vazio, faz a carga a partir de `VENDAS_INICIO` (padrão `2025-12-01`). O agendador do worker roda o mesmo Atualizar todo dia às 23:55, para a foto do estoque Full fechar com o estoque do fim do dia. Duas cópias nunca rodam juntas (trava `ml_vendas_sync` no MySQL).
 
 - **Dias úteis:** a comparação começa no mesmo dia do período anterior e vai até juntar a mesma quantidade de dias úteis do período atual. Fins de semana e feriados (`ml_boletos.feriados`) não contam.
-- **Projeção do mês atual:** média de três métodos, todos com os dias completos até ontem: perfil da semana (peso de cada dia nas 8 semanas antes do mês), ritmo dos últimos 28 dias e ritmo dos últimos 7 dias. Feriado conta como domingo. O que falta é dividido entre Full e normal pelo mix do mês. A faixa (±) é o erro médio da média dos três métodos em fev–out/2026 (`ERRO_PROJECAO` em `php/public/projecao/index.php`).
+- **Projeção do mês atual:** média de três métodos, todos com os dias completos até ontem: perfil da semana (peso de cada dia nas 8 semanas antes do mês), ritmo dos últimos 28 dias e ritmo dos últimos 7 dias. Feriado conta como domingo. O que falta é dividido entre Full e normal pelo mix do mês. A faixa (±) é o erro médio da média dos três métodos em fev–out/2026 (`ERRO_PROJECAO` em `app/templates/projecao.html`).
 - **Evolução da projeção do mês:** não segue os filtros. Mostra o acumulado do mês atual, o mês anterior inteiro e uma linha de projeção por dia, refeita como se fosse a manhã daquele dia.
 - **Full ou normal:** vem de `order_items[].stock.node_id` (armazém do ML, como `BRSP02`, é Full). Pedidos de antes de 2026-07 não trazem esse campo, e para eles a cópia consulta o envio (`/shipments`).
 - **Anúncios que não existem mais:** uma vez por dia, o Atualizar lista todos os anúncios do vendedor. Anúncio que vendeu e não está na lista foi encerrado ou apagado. Para cada um, guarda os anúncios de hoje com o mesmo SKU em `anuncios_extintos`. A tabela esconde quem já tem substituto ativo do mesmo tipo. O botão **Conferir agora** refaz só essa parte.
 
 ```bash
-docker exec ml-app-php php /var/www/html/src/vendas/sync.php            # o mesmo que o botão Atualizar
-docker exec ml-app-php php /var/www/html/src/vendas/sync.php --carga    # refaz tudo desde VENDAS_INICIO, sem apagar nada
-docker exec ml-app-php php /var/www/html/src/vendas/extintos.php        # só os anúncios que não existem mais
+docker exec ml-app python -m app.vendas              # o mesmo que o botão Atualizar
+docker exec ml-app python -m app.vendas --carga      # refaz os pedidos desde VENDAS_INICIO, sem apagar nada
+docker exec ml-app python -m app.vendas --extintos   # só os anúncios que não existem mais
 mysql < sql/ml_vendas.sql                                                # criar o banco
 ```
 
 ## Full (`/full/`)
 
-O Atualizar (o mesmo da Projeção) também busca todos os anúncios Full, ativos e pausados, e o estoque de cada um no ML (`/inventories/{id}/stock/fulfillment`). A tela tem uma linha por anúncio, porque o que vai para o Full fica preso ao anúncio. Anúncios com o mesmo `inventory_id` são calculados juntos, e a quantidade aparece na linha do que mais vende. Cada atualização grava uma foto do estoque do dia em `full_estoque_dia`.
+O Atualizar (o mesmo da Projeção, `app/vendas/full.py`) também busca todos os anúncios Full, ativos e pausados, e o estoque de cada um no ML (`/inventories/{id}/stock/fulfillment`). A tela tem uma linha por anúncio, porque o que vai para o Full fica preso ao anúncio. Anúncios com o mesmo `inventory_id` são calculados juntos, e a quantidade aparece na linha do que mais vende. Cada atualização grava uma foto do estoque do dia em `full_estoque_dia`.
 
 Sugestão por anúncio, com os parâmetros da tela (ciclo, prazo e segurança, guardados no navegador):
 
@@ -261,13 +262,12 @@ mysql contas_pessoais < sql/migracoes/2026-11-18-assinaturas.sql
 | a cada 10 min (dias úteis, na janela) | Alerta de etiquetas pendentes | worker |
 | a cada hora | Limpeza do histórico das etiquetas | worker |
 | minuto 5 de cada hora | Rodada das Férias | cron do host |
-| 23:55 | Atualizar da Projeção (vendas, estoque Full e extintos) | cron do host |
+| 23:55 | Cópia das vendas (pedidos, estoque Full e extintos) | agendador do worker |
 
-Cron do host (Férias e Projeção continuam em PHP até a migração dessas abas):
+Cron do host (as Férias continuam em PHP até a migração dela):
 
 ```
 5 * * * * docker exec ml-app-php php /var/www/html/src/ferias/rodada.php >> /home/rillis/docker/ml-app/logs/ferias.log 2>&1
-55 23 * * * docker exec ml-app-php php /var/www/html/src/vendas/sync.php >> /home/rillis/docker/ml-app/logs/vendas.log 2>&1
 ```
 
 ## Estrutura
@@ -278,11 +278,15 @@ app/                  Flask e worker (Python)
 ├── worker.py         lotes e alerta das etiquetas, agendador
 ├── config.py         configuração geral
 ├── db.py             conexão com o MySQL
+├── ml.py             cliente da API do Mercado Livre (token do ml-tokens)
+├── discord.py        envio ao Discord por webhook
 ├── menu.json         barra do topo (Flask e PHP)
 ├── boletos/          aba Boletos, resumo da home, regras dos níveis e aviso no Discord
 ├── estoque/          aba Estoque
 ├── etiquetas/        aba Etiquetas: rotas, lote, PDFs, mensagem, alerta
 ├── ferramentas/      Margem, Clonar e Mudança: rotas, tarefas e os módulos de cada uma
+├── projecao/         aba Projeção
+├── vendas/           cópia do ML no ml_vendas: pedidos, estoque Full e extintos (sem tela)
 ├── templates/        páginas em Flask (base.html e _nav.html)
 └── static/           Tailwind, ui.js, favicon e js/ das abas em Flask
 php/                  abas em PHP (Apache)
@@ -346,4 +350,4 @@ docker compose build app
 docker compose run --rm --no-deps -p 51097:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
 ```
 
-Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque e Boletos. Ordem das próximas: Projeção com Full, Férias, Dash e Contas. No fim, sai o container do PHP.
+Já estão no Flask: Margem, Clonar, Mudança, Etiquetas, Estoque, Boletos e Projeção (com a cópia do ML). Ordem das próximas: Full, Férias, Dash e Contas. O `php/src/vendas` fica até as Férias e a Dash migrarem, porque elas ainda usam funções dele. No fim, sai o container do PHP.

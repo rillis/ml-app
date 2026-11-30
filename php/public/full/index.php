@@ -286,7 +286,7 @@ async function atualizar() {
     botao.disabled = true;
     botao.textContent = '⏳ Atualizando...';
     try {
-        const r = await fetch('/projecao/api.php?action=atualizar', { method: 'POST' });
+        const r = await fetch('/projecao/api/atualizar', { method: 'POST' });
         const resposta = await r.json();
         if (!r.ok) throw new Error(resposta.error || 'Falha ao atualizar');
         if (resposta.full && resposta.full.erro) throw new Error('Vendas ok, mas o estoque Full falhou: ' + resposta.full.erro);

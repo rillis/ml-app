@@ -27,10 +27,9 @@ def _sem_escape(dados):
 
 
 CASOS = {
-    # Abas já trocadas saem daqui junto com o PHP delas (o Estoque era: listar e histórico, com _sem_escape)
-    'boletos': [
-        ('listar', '/boletos/api.php?action=listar', '/boletos/api/listar', None),
-        ('resumo da home', '/home/resumo.php', '/home/resumo.php', None),
+    # Abas já trocadas saem daqui junto com o PHP delas (Estoque, Boletos e resumo da home já saíram)
+    'projecao': [
+        ('dados', '/projecao/api.php?action=dados', '/projecao/api/dados', None),
     ],
 }
 

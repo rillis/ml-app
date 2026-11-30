@@ -1,4 +1,6 @@
 <?php
+// ATENÇÃO: a cópia agora é a do Flask (app/vendas, botão Atualizar e agendador das 23:55). Este arquivo, o full.php
+// e o extintos.php ficam só porque as Férias e a Dash (ainda em PHP) usam as funções vendas_get, vendas_token etc.
 // Copia os pedidos do Mercado Livre para o banco ml_vendas.
 // Banco vazio: carga a partir de VENDAS_INICIO. Depois: só o que mudou no ML desde a última cópia
 // (order.date_last_updated), o que traz as vendas novas e as antigas que foram canceladas ou mudaram.

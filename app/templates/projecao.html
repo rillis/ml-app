@@ -1,19 +1,6 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$classeSelect = 'bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500';
-$classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Projeção</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Projeção{% endblock %}
+{% block conteudo %}
     <div class="max-w-5xl mx-auto">
 
         <header class="mb-6 flex flex-wrap justify-between items-end gap-4 border-b border-gray-700 pb-4">
@@ -31,21 +18,29 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
         </header>
 
         <div id="atalhos" class="flex flex-wrap gap-1.5 sm:gap-2 mb-3" aria-label="Atalhos de período">
-            <?php foreach (['full' => 'Full', 'mtd' => 'MtD', 'm1' => 'M-1', 'm2' => 'M-2', '15d' => '15D', '7d' => '7D'] as $chave => $nome): ?>
-                <button type="button" data-atalho="<?= $chave ?>" onclick="aplicarAtalho('<?= $chave ?>')"
-                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors"><?= $nome ?></button>
-            <?php endforeach; ?>
+                <button type="button" data-atalho="full" onclick="aplicarAtalho('full')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">Full</button>
+                <button type="button" data-atalho="mtd" onclick="aplicarAtalho('mtd')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">MtD</button>
+                <button type="button" data-atalho="m1" onclick="aplicarAtalho('m1')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">M-1</button>
+                <button type="button" data-atalho="m2" onclick="aplicarAtalho('m2')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">M-2</button>
+                <button type="button" data-atalho="15d" onclick="aplicarAtalho('15d')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">15D</button>
+                <button type="button" data-atalho="7d" onclick="aplicarAtalho('7d')"
+                        class="px-2.5 sm:px-3 py-1 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">7D</button>
         </div>
 
         <div class="flex flex-wrap items-end gap-3 mb-6">
             <label class="text-sm text-gray-400 flex flex-col gap-1">De
-                <input id="de" type="date" class="<?= $classeSelect ?>" onchange="renderizar()">
+                <input id="de" type="date" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" onchange="renderizar()">
             </label>
             <label class="text-sm text-gray-400 flex flex-col gap-1">Até
-                <input id="ate" type="date" class="<?= $classeSelect ?>" onchange="renderizar()">
+                <input id="ate" type="date" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" onchange="renderizar()">
             </label>
             <label class="text-sm text-gray-400 flex flex-col gap-1">Comparar com
-                <select id="comparacao" class="<?= $classeSelect ?>" onchange="renderizar()">
+                <select id="comparacao" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" onchange="renderizar()">
                     <option value="anterior">Período anterior</option>
                     <option value="uteis" selected>Período anterior (dias úteis)</option>
                     <option value="ano">Mesmo período do ano passado</option>
@@ -54,7 +49,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
             <div class="text-sm text-gray-400 flex flex-col gap-1">Logística
                 <div id="menuLogistica" class="relative">
                     <button type="button" onclick="alternarMenuLogistica()" aria-haspopup="true" aria-expanded="false"
-                            class="<?= $classeSelect ?> min-w-[9rem] flex items-center justify-between gap-3">
+                            class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 min-w-[9rem] flex items-center justify-between gap-3">
                         <span id="rotuloLogistica">Full e normal</span><span aria-hidden="true" class="text-gray-400 text-xs">▼</span>
                     </button>
                     <div id="opcoesLogistica" class="hidden absolute z-30 mt-1 left-0 min-w-full bg-gray-800 border border-gray-600 rounded-lg shadow-2xl p-1">
@@ -72,15 +67,15 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
         <p id="descricaoPeriodo" class="text-sm text-gray-400 mb-3"></p>
         <div id="indicadores" class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6"></div>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-4">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <h2 id="tituloAcumulado" class="text-lg font-semibold text-gray-200">Faturamento acumulado no período</h2>
                     <div class="flex gap-1.5" role="group" aria-label="Visão do gráfico">
-                        <?php foreach (['acumulado' => 'Acumulada', 'diario' => 'Diária'] as $chave => $nome): ?>
-                            <button type="button" data-visao="<?= $chave ?>" onclick="mudarVisaoAcumulado('<?= $chave ?>')"
-                                    class="px-2.5 py-0.5 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors"><?= $nome ?></button>
-                        <?php endforeach; ?>
+                            <button type="button" data-visao="acumulado" onclick="mudarVisaoAcumulado('acumulado')"
+                                    class="px-2.5 py-0.5 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">Acumulada</button>
+                            <button type="button" data-visao="diario" onclick="mudarVisaoAcumulado('diario')"
+                                    class="px-2.5 py-0.5 rounded-lg text-sm font-semibold border border-gray-700 text-gray-300 hover:border-blue-500 hover:text-white transition-colors">Diária</button>
                     </div>
                 </div>
                 <div id="legendaAcumulado" class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-300"></div>
@@ -89,7 +84,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
             <p id="notaAcumulado" class="text-xs text-gray-500 mt-1"></p>
         </section>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-baseline gap-2 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">Faturamento por mês</h2>
                 <div id="legendaMensal" class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-300"></div>
@@ -97,7 +92,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
             <div id="graficoMensal" class="relative"></div>
         </section>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-baseline gap-2 mb-1">
                 <h2 class="text-lg font-semibold text-gray-200">Evolução da projeção do mês</h2>
                 <div id="legendaEvolucao" class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-300"></div>
@@ -109,17 +104,17 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
         </section>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <section class="<?= $classeCartao ?> !mb-0 md:!mb-6">
+            <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 !mb-0 md:!mb-6">
                 <h2 class="text-lg font-semibold text-gray-200 mb-4">Full × normal</h2>
                 <div id="divisaoLogistica"></div>
             </section>
-            <section class="<?= $classeCartao ?>">
+            <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
                 <h2 class="text-lg font-semibold text-gray-200 mb-4">Premium × Clássico</h2>
                 <div id="divisaoAnuncio"></div>
             </section>
         </div>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-baseline gap-2 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">Faturamento por dia da semana</h2>
                 <div id="legendaSemana" class="flex gap-4 text-sm text-gray-300"></div>
@@ -127,7 +122,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
             <div id="graficoSemana" class="relative"></div>
         </section>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-baseline gap-2 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">Cancelamentos por mês</h2>
                 <div id="legendaCancelamentos" class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-300"></div>
@@ -135,11 +130,11 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
             <div id="graficoCancelamentos" class="relative"></div>
         </section>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">SKUs no período</h2>
                 <input id="buscaSku" placeholder="Buscar SKU ou título..." oninput="renderizarSkus()"
-                       class="<?= $classeSelect ?> w-full sm:w-64">
+                       class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full sm:w-64">
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-sm">
@@ -159,7 +154,7 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
                     class="hidden mt-4 text-sm text-blue-400 hover:text-blue-300"></button>
         </section>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-center gap-3">
                 <h2 class="text-lg font-semibold text-gray-200">Anúncios que não existem mais</h2>
                 <div class="flex items-center gap-3">
@@ -188,7 +183,6 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
 
     <div id="dica" class="hidden fixed z-50 pointer-events-none bg-gray-950 border border-gray-600 rounded-lg shadow-2xl px-3 py-2 text-sm text-gray-100"></div>
 
-<script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
 <script>
 // Mesma ordem de cores validada dos Insights (fundo #1f2937). A cor acompanha a logística, nunca a posição.
 const COR_FULL = '#3987e5';
@@ -1223,7 +1217,7 @@ async function atualizarExtintos() {
     botao.disabled = true;
     botao.textContent = '⏳ Conferindo...';
     try {
-        const r = await fetch('api.php?action=extintos', { method: 'POST' });
+        const r = await fetch('/projecao/api/extintos', { method: 'POST' });
         const resposta = await r.json();
         if (!r.ok) throw new Error(resposta.error || 'Falha ao conferir os anúncios');
         const partes = [
@@ -1289,7 +1283,7 @@ function mostrarSincronizacao() {
 }
 
 async function carregar() {
-    const r = await fetch('api.php?action=dados');
+    const r = await fetch('/projecao/api/dados');
     dados = await r.json();
     feriados = new Set(dados.feriados || []);
     mostrarSincronizacao();
@@ -1302,7 +1296,7 @@ async function atualizar() {
     botao.disabled = true;
     botao.textContent = '⏳ Atualizando...';
     try {
-        const r = await fetch('api.php?action=atualizar', { method: 'POST' });
+        const r = await fetch('/projecao/api/atualizar', { method: 'POST' });
         const resposta = await r.json();
         if (!r.ok) throw new Error(resposta.error || 'Falha ao atualizar');
         const mudancas = resposta.novos + resposta.alterados;
@@ -1332,5 +1326,4 @@ window.addEventListener('resize', () => {
 periodoPadrao();
 carregar();
 </script>
-</body>
-</html>
+{% endblock %}

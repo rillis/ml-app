@@ -8,9 +8,7 @@ import argparse
 import json
 import logging
 
-import requests
-
-from app import config, db
+from app import config, db, discord
 from app.boletos import regras
 
 LINK_BOLETOS = config.PAINEL_URL + "/boletos/"
@@ -235,8 +233,7 @@ def processar(lembrete=False, dry_run=False, limite=None):
         log.warning("BOLETOS_DISCORD_WEBHOOK vazio: aviso não enviado (%s).", resumo)
         return
 
-    response = requests.post(config.BOLETOS_DISCORD_WEBHOOK, json=payload, timeout=15)
-    response.raise_for_status()
+    discord.enviar(config.BOLETOS_DISCORD_WEBHOOK, payload, levantar=True)
 
     tipo = "lembrete" if lembrete else "envio"
     log.info(f"{tipo} Discord: {resumo}.")

@@ -1,7 +1,7 @@
 """Worker do ml-app (processo separado do site, no mesmo container).
 
 - Etiquetas: roda os lotes de NF/etiquetas (numa thread), o alerta de pendências no Discord e a limpeza do histórico.
-- Agendador: o aviso dos boletos no Discord às 08:00 e o lembrete às 14:00.
+- Agendador: o aviso dos boletos no Discord às 08:00 e o lembrete às 14:00, e a cópia das vendas às 23:55.
 - Grava um heartbeat a cada volta: o /saude avisa se o worker parar.
 """
 import json
@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app import config
+from app import config, vendas
 from app.boletos import alerta as boletos
 from app.etiquetas import alerta, processamento
 from app.etiquetas import config as config_etiquetas
@@ -29,6 +29,8 @@ AGENDA_ESTADO = config.DADOS / 'agendador.json'
 AGENDA = [
     ('boletos', '08:00', lambda: boletos.processar()),
     ('boletos_lembrete', '14:00', lambda: boletos.processar(lembrete=True)),
+    # Cópia do ML (pedidos, estoque Full e extintos): a foto do estoque Full fecha o dia
+    ('vendas', '23:55', lambda: log.info('Cópia das vendas: %s', vendas.atualizar())),
 ]
 TOLERANCIA = timedelta(hours=2)
 
