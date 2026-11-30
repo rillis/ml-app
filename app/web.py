@@ -13,6 +13,7 @@ import requests
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 
 from app import config
+from app.estoque import rotas as estoque
 from app.etiquetas import rotas as etiquetas
 from app.ferramentas import rotas as ferramentas
 
@@ -36,6 +37,8 @@ def _repassar(caminho):
     cab = {k: v for k, v in request.headers.items() if k.lower() not in SALTO and k.lower() != 'content-length'}
     cab['X-Forwarded-For'] = request.headers.get('X-Forwarded-For') or request.remote_addr or ''
     cab['X-Forwarded-Proto'] = request.headers.get('X-Forwarded-Proto') or request.scheme
+    # Sem isso o requests pede gzip por conta própria e o corpo vai compactado para quem não pediu (curl, homepage)
+    cab['Accept-Encoding'] = request.headers.get('Accept-Encoding') or 'identity'
     try:
         r = _php.request(request.method, url, params=request.query_string.decode('latin-1') or None,
                          data=request.get_data(), headers=cab, stream=True, allow_redirects=False,
@@ -56,6 +59,7 @@ def create_app():
 
     app.register_blueprint(ferramentas.criar_blueprint())
     app.register_blueprint(etiquetas.criar_blueprint())
+    app.register_blueprint(estoque.criar_blueprint())
 
     @app.context_processor
     def _contexto():

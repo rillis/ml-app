@@ -57,7 +57,8 @@ class _PHPFalso(BaseHTTPRequestHandler):
             self.end_headers()
             return
         saida = json.dumps({'metodo': self.command, 'caminho': self.path, 'corpo': corpo.decode(),
-                            'host': self.headers.get('Host'), 'cookie': self.headers.get('Cookie')}).encode()
+                            'host': self.headers.get('Host'), 'cookie': self.headers.get('Cookie'),
+                            'encoding': self.headers.get('Accept-Encoding')}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Set-Cookie', 'a=1; Path=/')
@@ -90,6 +91,11 @@ def test_repasse_ao_php(cliente, php_falso):
     assert eco['host'] == 'dash.rillis.com.br'
     assert 'PHPSESSID=xyz' in eco['cookie']
     assert r.headers.getlist('Set-Cookie') == ['a=1; Path=/', 'b=2; Path=/']
+    assert eco['encoding'] == 'identity'  # quem não pediu compressão não recebe gzip
+
+
+def test_repasse_mantem_compressao_pedida(cliente, php_falso):
+    assert cliente.get('/x', headers={'Accept-Encoding': 'gzip, br'}).get_json()['encoding'] == 'gzip, br'
 
 
 def test_repasse_nao_segue_redirect_e_mantem_status(cliente, php_falso):

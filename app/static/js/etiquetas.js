@@ -265,7 +265,7 @@ function itemEstoque(res, m) {
     botao.addEventListener('click', async () => {
         botao.disabled = true;
         try {
-            const r = await fetch('/estoque/api.php?action=remover', {
+            const r = await fetch('/estoque/api/remover', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ sku: m.no_estoque, qtd: m.levando }),
             });
