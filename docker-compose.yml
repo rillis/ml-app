@@ -1,19 +1,39 @@
+# Durante a migração para o Flask são dois containers:
+# - app (ml-app): Flask na porta do painel + worker. Atende as abas já migradas e repassa o resto ao PHP.
+# - php (ml-app-php): Apache/PHP interno, sem porta exposta, com as abas que ainda não foram migradas.
 services:
   app:
+    build: .
+    image: ml-app:latest
+    container_name: ml-app
+    init: true
+    ports:
+      - "51014:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - php
+    restart: unless-stopped
+
+  php:
     build:
-      context: .
+      context: php
       args:
         DOCKER_GID: "988" # grupo docker do servidor: getent group docker
-    container_name: ml-app
-    ports:
-      - "51014:80"
+    image: ml-app-php:latest
+    container_name: ml-app-php
     env_file:
       - .env
     environment:
       DOCKER_CONFIG: /tmp/docker-config # evita aviso do CLI sobre /root/.docker nos logs
+      ETIQUETAS_URL: http://app:8000/etiquetas # a Dash lê o resumo das etiquetas no Flask
     volumes:
-      - ./public:/var/www/html/public:ro
-      - ./src:/var/www/html/src:ro
+      - ./php/public:/var/www/html/public:ro
+      - ./php/src:/var/www/html/src:ro
+      - ./app/static:/var/www/html/public/assets:ro
+      - ./app/menu.json:/var/www/html/menu.json:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - /usr/bin/docker:/usr/bin/docker:ro
       - dados:/var/lib/ml-app

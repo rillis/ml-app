@@ -1,6 +1,7 @@
-.env
-.env.example
-docker-compose.yml
-Dockerfile
-.dockerignore
-.git
+*
+!app
+!requirements.txt
+!gunicorn.conf.py
+!entrypoint.sh
+!mysql-ca.pem
+**/__pycache__

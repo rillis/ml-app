@@ -1,20 +1,24 @@
-FROM php:8.2-apache
+FROM python:3.11-slim
 
-RUN docker-php-ext-install pdo pdo_mysql
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TZ=America/Sao_Paulo
 
-# Só public/ é servido pela web; src/ e .env ficam fora do alcance do navegador
-ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
-RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf
+WORKDIR /app
 
-# www-data no grupo dono do docker.sock (Dash lê os logs do ml-jrf).
-# Precisa estar em /etc/group: o Apache recarrega os grupos ao trocar de usuário.
-ARG DOCKER_GID=988
-RUN groupadd -g "${DOCKER_GID}" docker-host && usermod -aG docker-host www-data
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Dados que precisam sobreviver à recriação do container (volume em docker-compose.yml)
-RUN install -d -o www-data -g www-data -m 700 /var/lib/ml-app /var/lib/ml-app/sessions /var/lib/ml-app/login-tentativas
+# Mesmo uid do dono da pasta no host: data/ é montada do host
+RUN useradd --uid 1000 --create-home app
 
-WORKDIR /var/www/html
-COPY public ./public
-COPY src ./src
-RUN chown -R www-data:www-data /var/www/html
+COPY app ./app
+COPY gunicorn.conf.py entrypoint.sh mysql-ca.pem ./
+
+USER app
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/saude', timeout=4)" || exit 1
+
+CMD ["bash", "entrypoint.sh"]

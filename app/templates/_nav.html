@@ -1,0 +1,42 @@
+{# Barra do topo. Mesma marcação do php/src/nav.php (as abas ainda em PHP): mudou aqui, mude lá também. #}
+{%- set atual = pagina or request.path -%}
+{%- macro classe(ativo) -%}
+shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-sm font-semibold transition-colors {{ 'bg-blue-600 text-white' if ativo else 'text-gray-300 hover:bg-gray-700 hover:text-white' }}
+{%- endmacro -%}
+<!-- As margens negativas acompanham o p-4 / sm:p-8 do <body> de cada página -->
+<nav class="sticky top-0 z-40 flex-shrink-0 -mx-4 -mt-4 px-3 sm:-mx-8 sm:-mt-8 sm:px-8 mb-6 py-2 sm:py-3 bg-gray-800 border-b border-gray-700 shadow-lg flex items-center justify-between gap-2 sm:gap-3">
+    <div class="flex items-center gap-1 sm:gap-2 min-w-0">
+        <div class="flex items-center gap-1 sm:gap-2 min-w-0 overflow-x-auto [scrollbar-width:none]">
+            {%- for m in menu if m.caminho %}
+                {%- set ativo = atual.startswith(m.caminho) %}
+                <a href="{{ m.caminho }}"{% if ativo %} aria-current="page"{% endif %} class="{{ classe(ativo) }}"><span class="hidden sm:inline">{{ m.icone }} </span>{{ m.nome }}</a>
+            {%- endfor %}
+        </div>
+        {%- for g in menu if g.itens %}
+            {%- set ns = namespace(ativo=false) %}{% for i in g.itens %}{% if atual.startswith(i.caminho) %}{% set ns.ativo = true %}{% endif %}{% endfor %}
+            <details class="relative shrink-0" data-menu>
+                <summary class="{{ classe(ns.ativo) }} list-none cursor-pointer select-none [&::-webkit-details-marker]:hidden"><span class="hidden sm:inline">{{ g.icone }} </span>{{ g.nome }} <span class="text-xs opacity-70" aria-hidden="true">▾</span></summary>
+                <div class="absolute left-0 mt-2 min-w-[11rem] bg-gray-800 border border-gray-700 rounded-lg shadow-2xl p-1 z-50">
+                    {%- for i in g.itens %}
+                        {%- set sub = atual.startswith(i.caminho) %}
+                        <a href="{{ i.caminho }}"{% if sub %} aria-current="page"{% endif %} class="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-semibold whitespace-nowrap {{ 'bg-blue-600 text-white' if sub else 'text-gray-300 hover:bg-gray-700 hover:text-white' }}"><span aria-hidden="true">{{ i.icone }}</span>{{ i.nome }}</a>
+                    {%- endfor %}
+                </div>
+            </details>
+        {%- endfor %}
+    </div>
+    <div class="flex items-center gap-3 text-sm text-gray-400 shrink-0">
+        <span class="hidden sm:inline">Usuário: <span class="text-blue-400">{{ usuario }}</span></span>
+    </div>
+</nav>
+<script>
+    // Um menu aberto por vez; fecha ao clicar fora ou com Esc. No celular, a faixa rola até a aba atual.
+    (() => {
+        const ativo = document.querySelector('nav > div > div > a[aria-current="page"]');
+        if (ativo) ativo.parentElement.scrollLeft = ativo.offsetLeft - ativo.parentElement.offsetLeft - 8;
+        const menus = [...document.querySelectorAll('details[data-menu]')];
+        menus.forEach(m => m.addEventListener('toggle', () => { if (m.open) menus.forEach(o => { if (o !== m) o.open = false; }); }));
+        document.addEventListener('click', e => menus.forEach(m => { if (!m.contains(e.target)) m.open = false; }));
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') menus.forEach(m => { m.open = false; }); });
+    })();
+</script>

@@ -1,0 +1,17 @@
+[
+    {"caminho": "/dash/", "icone": "📱", "nome": "Dash"},
+    {"caminho": "/projecao/", "icone": "💰", "nome": "Projeção"},
+    {"caminho": "/margem/", "icone": "📈", "nome": "Margem"},
+    {"caminho": "/mudanca/", "icone": "📝", "nome": "Mudança"},
+    {"nome": "ML", "icone": "🛒", "itens": [
+        {"caminho": "/ferias/", "icone": "🏖️", "nome": "Férias"},
+        {"caminho": "/clonar/", "icone": "🧬", "nome": "Clonar"},
+        {"caminho": "/boletos/", "icone": "📑", "nome": "Boletos"},
+        {"caminho": "/etiquetas/", "icone": "🏷️", "nome": "Etiquetas"},
+        {"caminho": "/full/", "icone": "🚚", "nome": "Full"},
+        {"caminho": "/estoque/", "icone": "📦", "nome": "Estoque"}
+    ]},
+    {"nome": "Pessoal", "icone": "👤", "itens": [
+        {"caminho": "/contas/", "icone": "💳", "nome": "Contas"}
+    ]}
+]

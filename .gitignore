@@ -26,8 +26,12 @@ desktop.ini
 .vscode/
 .idea/
 
-# Python (alerta/)
+# Python
 .venv/
 __pycache__/
+.pytest_cache/
 
-test*
+# Dados do app (tabelas, planilhas, PDFs e estado das tarefas)
+/data/
+
+/test-pdfs/

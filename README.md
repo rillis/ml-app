@@ -1,92 +1,92 @@
 # ml-app
 
-Painel interno da loja do Mercado Livre, em `https://dash.rillis.com.br` (porta 51014). Junta num só container os antigos ml-dash, ml-boletos e ml-estoque, mais o módulo de contas pessoais. As abas Etiquetas e Margem são interfaces para serviços que rodam em containers próprios.
+Painel interno da loja do Mercado Livre, em `https://dash.rillis.com.br` (porta 51014). Reúne num projeto só o painel (Dash, Projeção, Full, Férias, Boletos, Estoque e Contas), as ferramentas de anúncios (Margem, Simulador, Clonar e Mudança) e a expedição (Etiquetas). Desde 2026-11-30 inclui também os antigos `ml-tools` e `ml-etiquetas-web`.
 
-PHP 8.2 + Apache, MySQL via PDO e Tailwind embutido (`public/assets/tailwind.js`).
+Fica de fora: o webhook do ML ([ml-jrf](https://github.com/rillis/ml-jrf)) e os tokens ([ml-tokens](https://github.com/rillis/ml-tokens)). O token do ML vem sempre do ml-tokens (`ML_TOKENS_URL` e `ML_TOKEN_NOME`). O ml-app nunca renova token: num 401, pede o ping do ml-tokens e busca o token de novo.
 
-## Módulos
+## Arquitetura
 
-| Caminho | O que faz | Banco |
+O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, são dois containers no mesmo `docker-compose.yml`:
+
+| Container | O que roda | Porta |
 |---|---|---|
-| `/dash/` | Painel ao vivo numa tela só: vendas do dia (contra ontem até a mesma hora), etiquetas aguardando NF ou impressão, perguntas sem resposta (responde num modal, direto no ML), reclamações abertas (as que pedem ação sua em destaque), eventos do webhook de ontem e hoje, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ML do ml-tokens (conta e validade de cada um). A fila do webhook (reprocessar e descartar) e os logs do `ml-jrf` abrem em modal | `ml_jrf`, `ml_boletos` |
-| `/boletos/` | Cadastro de boletos (com leitura de PDF via pdf.js), vencimento ajustado a feriados, insights. No PC, cada boleto tem um botão que mostra a linha digitável em QR code (qrcode-generator, em `public/boletos/vendor/qrcode`) para ler com o celular e colar no app do banco | `ml_boletos` |
-| `/vendas/` | Vendas do ML copiadas para o banco: comparativo entre períodos (datas livres, padrão mês até hoje; contra o período anterior, o período anterior em dias úteis ou o mesmo período do ano passado), faturamento por mês (Full × normal), acumulado do período, Premium × Clássico, faturamento por dia da semana, cancelamentos por mês, tabela por SKU e anúncios que não existem mais (com os equivalentes de hoje). Canceladas ficam fora das outras visões | `ml_vendas` (esquema em `sql/ml_vendas.sql`) |
-| `/full/` | Estoque dos anúncios no Full e sugestão de envio: quando criar o próximo envio e quanto mandar de cada anúncio, pelo ciclo escolhido | `ml_vendas` (tabelas `full_*`), `ml_estoque` |
-| `/ferias/` | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva em todos os anúncios que não são Full, mudando sozinho a cada meia-noite até sair | `ml_vendas` (tabelas `ferias*`) |
-| `/margem/` | Custo, margem e preço sugerido de cada anúncio, comparador de SKUs da tabela com os anúncios, somador do PDF de envio do Full e as tabelas de preço e apelidos. Tudo roda no ml-tools-web, em container próprio; o `api.php` repassa as chamadas para ele (`MARGEM_URL`, padrão `http://192.168.15.11:51016`) | — |
-| `/estoque/` | Estoque local por SKU, com histórico (a lista de SKUs vem de `src/estoque/sku.csv`) | `ml_estoque` |
-| `/etiquetas/` | Vendas aguardando NF e prontas para imprimir; processa em lote (NF-e, DANFEs, etiquetas e mensagem) pelo serviço ml-etiquetas-web, que roda em container próprio. O `api.php` repassa as chamadas para ele (`ETIQUETAS_URL`, padrão `http://192.168.15.11:51015`) | — |
-| `/contas/` | Contas pessoais mensais, leitura de fatura de cartão em PDF, parcelas e insights | `contas_pessoais` (esquema em `sql/contas_pessoais.sql`) |
-| `/home/resumo.php` | JSON para os cards da home (home.rillis.com.br): boletos em aberto por nível e se o mês atual das contas foi salvo | `ml_boletos`, `contas_pessoais` |
+| `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | 51014 |
+| `ml-app-php` | Apache + PHP 8.2 com as abas que ainda não foram migradas | só interna |
+
+- O Flask atende todas as requisições. As abas migradas (Margem, Clonar, Mudança e Etiquetas) são dele. O resto ele repassa ao PHP (`PHP_URL`, padrão `http://php`) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
+- O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
+- A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
+- `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
+- Banco: MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`), igual para o PHP e o Python.
+
+## Abas
+
+A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**, mais os menus **ML** (Férias, Clonar, Boletos, Etiquetas, Full e Estoque) e **Pessoal** (Contas).
+
+| Caminho | Onde roda | O que faz | Banco |
+|---|---|---|---|
+| `/dash/` | PHP | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
+| `/projecao/` | PHP | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
+| `/margem/` | Flask | Custo, margem e preço sugerido de cada anúncio, e o Simulador. A engrenagem ⚙️ abre as tabelas de preço e apelidos e o limite de requisições por segundo | — |
+| `/mudanca/` | Flask | Mudança em massa por planilha: baixar, editar, comparar e aplicar no ML | — |
+| `/clonar/` | Flask | Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto, pela margem alvo | — |
+| `/etiquetas/` | Flask | Vendas aguardando NF ou prontas para imprimir. Processa em lote: NF-e, DANFEs, etiquetas e mensagem para o fornecedor | `ml_estoque` (só leitura) |
+| `/full/` | PHP | Estoque dos anúncios no Full e sugestão de envio | `ml_vendas`, `ml_estoque` |
+| `/ferias/` | PHP | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
+| `/boletos/` | PHP | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável | `ml_boletos` |
+| `/estoque/` | PHP | Estoque local por SKU, com histórico (lista de SKUs em `php/src/estoque/sku.csv`) | `ml_estoque` |
+| `/contas/` | PHP | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
+| `/home/resumo.php` | PHP | JSON para os cards da home (home.rillis.com.br) | `ml_boletos`, `contas_pessoais` |
+| `/saude` | Flask | Saúde do site, do worker e do PHP (usada pela home e pelo healthcheck) | — |
+
+Endereços antigos da Margem (`/margem/#clonar` e `/margem/#mudanca`) levam para as abas novas.
 
 ## Dash (`/dash/`)
 
 A tela pede ao `api.php` dois blocos separados:
 
 - **Banco** (`?r=banco`, a cada 30 s): eventos, vendas do dia, boletos e a fila do webhook.
-- **ML** (`?r=ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas (do ml-etiquetas-web). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s em `/var/lib/ml-app/dash-ml.json`, para várias abas abertas não repetirem as consultas.
-- O card de etiquetas só fica vermelho em dia útil até as 18h; em fim de semana, feriado (tabela `ml_boletos.feriados`) ou depois das 18h fica verde, com o aviso "fora do expediente".
+- **ML** (`?r=ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas, que vem da API das Etiquetas no Flask (`ETIQUETAS_URL`, padrão `http://app:8000/etiquetas`). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s, para várias abas abertas não repetirem as consultas.
+- O card de etiquetas só fica vermelho em dia útil até as 18h. Em fim de semana, feriado (tabela `ml_boletos.feriados`) ou depois das 18h, fica verde, com o aviso "fora do expediente".
 
-O bloco do ML e a resposta de perguntas rodam pela linha de comando (`src/dash/ml.php`), como o Atualizar de Vendas:
+O bloco do ML e a resposta de perguntas rodam pela linha de comando no container do PHP:
 
 ```bash
-docker exec ml-app php /var/www/html/src/dash/ml.php dados --forcar
+docker exec ml-app-php php /var/www/html/src/dash/ml.php dados --forcar
 ```
 
-## Vendas (`/vendas/`)
+## Projeção (`/projecao/`)
 
 A API do ML só devolve os pedidos dos últimos 12 meses, então o módulo guarda uma cópia no banco `ml_vendas`: um registro por pedido (com o JSON completo do ML na coluna `bruto`) e um por item.
 
-O botão **Atualizar** busca no ML só o que mudou desde a última cópia (`order.date_last_updated`, com 1 h de folga) e grava por cima, pelo id do pedido. Assim entram as vendas novas e as antigas que foram canceladas ou mudaram de status. Com o banco vazio, ele faz a carga a partir de `VENDAS_INICIO` (padrão `2025-12-01`).
+O botão **Atualizar** busca no ML só o que mudou desde a última cópia (`order.date_last_updated`, com 1 h de folga) e grava por cima, pelo id do pedido. Assim entram as vendas novas e as antigas que foram canceladas ou mudaram de status. Com o banco vazio, faz a carga a partir de `VENDAS_INICIO` (padrão `2025-12-01`). O cron do host roda o mesmo Atualizar todo dia às 23:55, para a foto do estoque Full fechar com o estoque do fim do dia.
 
-O cron do host roda o mesmo Atualizar todo dia às 23:55 (vendas, estoque Full e anúncios extintos). Assim a foto do estoque Full fecha todos os dias com o estoque do fim do dia, mesmo sem abrir a tela. Se o botão estiver rodando na mesma hora, uma das duas atualizações para com "Já existe uma atualização em andamento".
-
-```
-55 23 * * * docker exec ml-app php /var/www/html/src/vendas/sync.php >> /home/rillis/docker/ml-app/logs/vendas.log 2>&1
-```
-
-Na comparação por dias úteis, a comparação começa no mesmo dia do período anterior e vai até juntar a mesma quantidade de dias úteis do período atual (até hoje). Fins de semana e os feriados da tabela `ml_boletos.feriados` não contam.
-
-**Projeção do mês atual:** média de três métodos, todos com os dias completos até ontem: perfil da semana (peso de cada dia nas 8 semanas antes do mês), ritmo dos últimos 28 dias e ritmo dos últimos 7 dias, os dois aplicados aos dias que faltam. Feriado conta como domingo. O que falta é dividido entre Full e normal pelo mix do mês até agora. A faixa (±) é o erro médio da média dos três métodos em fev–out/2026, em cada ponto do mês (`ERRO_PROJECAO` em `public/vendas/index.php`). Ela aparece na barra do mês em "Faturamento por mês" e como linha roxa no acumulado.
-
-O card **Evolução da projeção do mês** não segue os filtros: mostra o acumulado do mês atual (Full e normal), o mês anterior inteiro e uma linha de projeção por dia, refeita como se fosse a manhã daquele dia (só com os dias completos até a véspera). Abaixo, o fechamento projetado em cada dia.
-
-No gráfico de acumulado, a comparação usa sempre o calendário, mesmo com dias úteis selecionados. Período que começa no dia 1 mostra o mês inteiro, e a comparação também.
-
-Full ou normal vem de `order_items[].stock.node_id`: armazém do ML (`BRSP02`, `BRSP04`...) é Full. Pedidos de antes de 2026-07 não trazem esse campo; para eles a cópia consulta o envio (`/shipments`).
-
-**Anúncios que não existem mais:** uma vez por dia, o Atualizar lista todos os anúncios do vendedor (`/users/{id}/items/search`, que só devolve os que existem). Anúncio que vendeu e não está na lista foi encerrado ou apagado. Para cada um, busca os anúncios de hoje com o mesmo SKU (`seller_sku`) e guarda tipo (Clássico/Premium), Full ou normal e status em `anuncios_extintos`. A tabela no fim da página usa o histórico todo, sem os filtros, e esconde quem tem substituto: anúncio ativo com o mesmo SKU e o mesmo tipo (Full ou normal não importa). O botão **Conferir agora** da seção refaz só essa parte na hora e avisa o que mudou (anúncios encerrados a mais, equivalentes diferentes, anúncios que voltaram). Pela linha de comando: `docker exec ml-app php /var/www/html/src/vendas/extintos.php`.
-
-Carga completa pela linha de comando (refaz tudo desde `VENDAS_INICIO`, sem apagar nada):
+- **Dias úteis:** a comparação começa no mesmo dia do período anterior e vai até juntar a mesma quantidade de dias úteis do período atual. Fins de semana e feriados (`ml_boletos.feriados`) não contam.
+- **Projeção do mês atual:** média de três métodos, todos com os dias completos até ontem: perfil da semana (peso de cada dia nas 8 semanas antes do mês), ritmo dos últimos 28 dias e ritmo dos últimos 7 dias. Feriado conta como domingo. O que falta é dividido entre Full e normal pelo mix do mês. A faixa (±) é o erro médio da média dos três métodos em fev–out/2026 (`ERRO_PROJECAO` em `php/public/projecao/index.php`).
+- **Evolução da projeção do mês:** não segue os filtros. Mostra o acumulado do mês atual, o mês anterior inteiro e uma linha de projeção por dia, refeita como se fosse a manhã daquele dia.
+- **Full ou normal:** vem de `order_items[].stock.node_id` (armazém do ML, como `BRSP02`, é Full). Pedidos de antes de 2026-07 não trazem esse campo, e para eles a cópia consulta o envio (`/shipments`).
+- **Anúncios que não existem mais:** uma vez por dia, o Atualizar lista todos os anúncios do vendedor. Anúncio que vendeu e não está na lista foi encerrado ou apagado. Para cada um, guarda os anúncios de hoje com o mesmo SKU em `anuncios_extintos`. A tabela esconde quem já tem substituto ativo do mesmo tipo. O botão **Conferir agora** refaz só essa parte.
 
 ```bash
-docker exec ml-app php /var/www/html/src/vendas/sync.php --carga
-```
-
-Sem `--carga`, o comando faz o mesmo que o botão. O token vem do [ml-tokens](https://github.com/rillis/ml-tokens) (`ML_TOKENS_URL` e `ML_TOKEN_NOME`); em 401 a cópia chama o ping do ml-tokens e busca o token de novo.
-
-Criar o banco:
-
-```bash
-mysql < sql/ml_vendas.sql
+docker exec ml-app-php php /var/www/html/src/vendas/sync.php            # o mesmo que o botão Atualizar
+docker exec ml-app-php php /var/www/html/src/vendas/sync.php --carga    # refaz tudo desde VENDAS_INICIO, sem apagar nada
+docker exec ml-app-php php /var/www/html/src/vendas/extintos.php        # só os anúncios que não existem mais
+mysql < sql/ml_vendas.sql                                                # criar o banco
 ```
 
 ## Full (`/full/`)
 
-O Atualizar (o mesmo de Vendas) também busca todos os anúncios Full, ativos e pausados, e o estoque de cada um no ML (`/inventories/{id}/stock/fulfillment`). A tela tem uma linha por anúncio (com o ID), porque o que vai para o Full fica preso ao anúncio e cada anúncio vende diferente. Anúncios que o ML junta no mesmo estoque (mesmo `inventory_id`) são calculados juntos: a quantidade aparece na linha do que mais vende. Cada atualização também grava uma foto do estoque do dia em `full_estoque_dia`.
+O Atualizar (o mesmo da Projeção) também busca todos os anúncios Full, ativos e pausados, e o estoque de cada um no ML (`/inventories/{id}/stock/fulfillment`). A tela tem uma linha por anúncio, porque o que vai para o Full fica preso ao anúncio. Anúncios com o mesmo `inventory_id` são calculados juntos, e a quantidade aparece na linha do que mais vende. Cada atualização grava uma foto do estoque do dia em `full_estoque_dia`.
 
 Sugestão por anúncio, com os parâmetros da tela (ciclo, prazo e segurança, guardados no navegador):
 
 - **Venda por dia:** a maior média entre os últimos 30 e 60 dias completos, só das vendas pelo Full daquele anúncio.
 - **Enviar até:** o dia em que o estoque entra na margem (prazo + segurança).
-- **Sem venda nos últimos 60 dias:** com estoque no Full, "Parar de mandar"; sem estoque, "Mudar para normal".
-- **Entra no envio de hoje:** quem não aguenta até o próximo envio (um ciclo). A quantidade cobre prazo + ciclo + segurança.
-- **Local:** estoque do módulo Estoque pelo SKU, só para consulta.
+- **Sem venda nos últimos 60 dias:** com estoque no Full, "Parar de mandar". Sem estoque, "Mudar para normal".
+- **Entra no envio de hoje:** quem não aguenta até o próximo envio. A quantidade cobre prazo + ciclo + segurança.
 - **Copiar envio:** por anúncio (`MLB... - 2x`) ou por SKU, abrindo os kits e somando (`KF-133 - 6x`).
 
 Unidades já enviadas que o ML ainda não recebeu não aparecem na API, então não entram na conta.
-
-Criar as tabelas em um banco que já existe:
 
 ```bash
 mysql < sql/migracoes/2026-11-17-full-estoque.sql
@@ -95,37 +95,134 @@ mysql < sql/migracoes/2026-11-18-anuncios-extintos.sql
 
 ## Férias (`/ferias/`)
 
-O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba faz outra coisa: coloca prazo de disponibilidade (`MANUFACTURING_TIME`) em todos os anúncios ativos e pausados que não são Full, e o prazo cai 1 por dia. Na tela você escolhe o dia inicial e o dia final (o último dia fora). Exemplo: do dia 1 ao dia 10 → prazo 10 no dia 1, 6 no dia 5, 1 no dia 10; no dia 11 o prazo sai e as férias terminam.
+O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba põe prazo de disponibilidade (`MANUFACTURING_TIME`) em todos os anúncios ativos e pausados que não são Full, e o prazo cai 1 por dia. Exemplo: do dia 1 ao dia 10, o prazo é 10 no dia 1, 6 no dia 5 e 1 no dia 10. No dia 11 o prazo sai e as férias terminam.
 
-- Início hoje (grava na hora) ou agendado para um dia futuro (começa na rodada da meia-noite). Máximo de 60 dias contando o início (limite do ML).
-- Dá para alterar o dia final (a contagem continua do início), encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
+- Começa hoje (grava na hora) ou num dia futuro (começa na rodada da meia-noite). Máximo de 60 dias contando o início, que é o limite do ML.
+- Dá para mudar o dia final, encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
 - O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium). Produtos ligados a anúncio Full ou com Flex ficam de fora.
-- Produto que já tinha prazo antes das férias fica com o maior dos dois e volta ao prazo original no fim.
-- Anúncios novos entram na rodada do dia seguinte.
+- Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
 
-A rodada fica em `src/ferias/rodada.php` e roda pela linha de comando no container. O cron do host chama de hora em hora; ela só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela disparam a rodada em segundo plano e a tela mostra o progresso.
-
-```
-5 * * * * docker exec ml-app php /var/www/html/src/ferias/rodada.php >> /home/rillis/docker/ml-app/logs/ferias.log 2>&1
-```
-
-Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`); o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha ou a rodada não conseguiu rodar.
-
-Teste num produto só, fingindo a data (não grava rodada, não muda o status das férias e não avisa no Discord):
+A rodada (`php/src/ferias/rodada.php`) roda de hora em hora pelo cron do host e só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`), e o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha.
 
 ```bash
-docker exec ml-app php /var/www/html/src/ferias/rodada.php --so=MLB123,MLB456 --hoje=2026-12-01
-```
-
-Criar as tabelas:
-
-```bash
+docker exec ml-app-php php /var/www/html/src/ferias/rodada.php --so=MLB123,MLB456 --hoje=2026-12-01   # teste sem gravar rodada nem avisar
 mysql < sql/migracoes/2026-11-27-ferias.sql
 ```
 
-## Níveis de alerta dos boletos
+## Margem (`/margem/`)
 
-A regra fica em `src/boletos/nivel.php` (tabela de `/boletos/` e widget do Dash) e é repetida em `alerta/main.py` (Discord). Mudou num, mude no outro.
+Tem duas etapas: a **busca** (`app/ferramentas/margem/coleta.py`) traz do ML o preço, a taxa, o custo de envio, o SKU, o título, o status, o tipo e o envio de cada anúncio. O **custo** (`app/ferramentas/margem/custo.py`) cruza a busca com as tabelas e gera a planilha de margem, sem chamar o ML.
+
+- **Atualizar margens:** busca todos os anúncios e gera a planilha. Se a busca parar, o botão vira **Continuar a atualização**.
+- **Só alguns:** busca de novo só os anúncios colados (`MLB123`, `MLB-123` ou `123`) e troca as linhas deles na última busca completa.
+- **Edição à mão (✏️):** corrige preço, tarifa, frete ou adc de um anúncio na última busca, sem chamar o ML. O antes e o depois ficam em `data/ferramentas/data/edicoes-manuais.json`. A próxima busca desfaz a edição.
+- **Frete divergente (ícone "i"):** em alguns anúncios o painel do ML calcula o frete com medidas próprias e a API traz outro valor. A lista é mantida à mão em `data/ferramentas/data/frete-divergente.json`:
+  ```json
+  [{"codigo": "MLB4068268447", "sku": "KA-070", "campo": "frete", "api": 70.95, "painel": 29.25,
+    "medida_ml": "39x34x17 cm, 3,84 kg", "conferido": "2026-11-19", "obs": "opcional"}]
+  ```
+- **Recalcular:** gera a planilha de novo com a última busca, depois de trocar uma tabela ou a margem alvo.
+- **Margem alvo:** lucro + gordura + imposto, todos sobre o preço de venda.
+- **Avançado:** buscar só ativos ou pausados, testar com alguns anúncios, recalcular com uma busca mais antiga e baixar as planilhas geradas.
+- **Simulador:** preço sugerido de um SKU com a taxa, o frete e o adc digitados, mostrando o custo de cada parte do SKU. Tem também a conta rápida "taxa em %".
+
+A Margem, o Clonar e a Mudança dividem **uma tarefa por vez** no servidor. A tarefa roda num processo separado e o painel dela aparece nas três abas. Dá para fechar o navegador: a tarefa continua no servidor.
+
+### Tabelas (engrenagem ⚙️)
+
+Ficam em `data/ferramentas/tabelas/`. Trocar uma tabela pelo site guarda a versão anterior em `data/ferramentas/data/tabelas-anteriores/`.
+
+- **`precos.xlsx`:** tabela do fornecedor, com `SKU` e `PRECO` sem o desconto. O desconto de 15% entra no cálculo. Fórmulas simples entre células (`=B390`, `=B439+B394`) são aceitas.
+- **`apelidos.xlsx`:** liga SKUs de anúncio que não dá para ligar sozinho. Colunas `sku`, `composicao` e `obs`. A composição pode ser outros SKUs da tabela separados por `+`, `0` para item grátis (custa 0 sozinho e R$ 1 por unidade num kit com item pago) ou outro número, que vira custo fixo.
+
+Como o SKU do anúncio vira SKUs da tabela:
+
+1. Se estiver no `apelidos.xlsx`, usa o apelido.
+2. Se o SKU inteiro estiver no `precos.xlsx` (sem diferenciar maiúsculas e espaços), usa esse.
+3. Se não, separa por `+` e procura cada peça. A peça pode ter quantidade (`3xKA-250`), diferença só de pontuação (`Cab-bico042` = `CAB-BICO-042`) ou barra (`TP-036.M/F.GOLF` = `TP-036.M.GOLF` + `TP-036.F.GOLF`).
+
+Se faltar o preço de alguma peça, o anúncio fica sem custo, e a tela mostra qual peça faltou.
+
+### Planilha de custo
+
+`data/ferramentas/margem/saidas/custo-AAAA-MM-DD_HHMM.xlsx`, uma linha por anúncio:
+
+| Coluna | O que é |
+|---|---|
+| `codigo`, `sku`, `titulo`, `status`, `preco`, `taxa`, `adc`, `frete`, `tipo`, `envio` | da busca. `frete` é o custo de envio com frete grátis e `adc` o custo sem frete grátis (um dos dois é 0) |
+| `so_gratis` | `sim` se o anúncio só tem itens grátis |
+| `custo`, `custo_desc` | soma dos preços do fornecedor, sem e com o desconto de 15% |
+| `lucro`, `margem` | preço − taxa − adc − frete − custo_desc, e lucro ÷ preço (vermelho abaixo da meta − 0,1 p.p., amarelo acima da meta + 0,1 p.p.) |
+| `imposto`, `lucro_liquido` | preço × `MARGEM_IMPOSTO`, e lucro − imposto |
+| `preco_sugerido`, `diferenca`, `diferenca_pct` | preço que dá a margem alvo e a diferença para o preço atual |
+
+Da `custo_desc` em diante são fórmulas: ao corrigir um custo na planilha, o resto recalcula. O preço sugerido usa a taxa e o frete do preço atual. Se o preço novo mudar a faixa de tarifa ou de frete, a próxima busca mostra a margem real.
+
+### Linha de comando
+
+```bash
+docker exec ml-app python -m app.ferramentas.margem.coleta                  # todos os anúncios (retoma se tiver parado)
+docker exec ml-app python -m app.ferramentas.margem.coleta --ids MLB1,MLB2  # teste com alguns anúncios
+docker exec ml-app python -m app.ferramentas.margem.coleta --atualizar MLB1,MLB2
+docker exec ml-app python -m app.ferramentas.margem.custo                   # custo e margem com a busca mais recente
+docker exec ml-app python -m app.ferramentas.margem.editar --item MLB123 --frete 13.85
+```
+
+## Mudança (`/mudanca/`)
+
+Baixa os anúncios numa planilha. Você edita e sobe de volta, a tela mostra as diferenças e só grava no ML quando você clica em **Aplicar**.
+
+- **Filtros e colunas:** status, tipo e envio escolhem os anúncios. As colunas se dividem entre alteráveis e só consulta. ID (MLB) e Produto sempre vão, e coluna desmarcada não vai para a planilha nem é comparada na volta.
+- **Aba Anúncios** (uma linha por anúncio): **Status** (Ativo ↔ Pausado) e **Preço** são editáveis.
+- **Aba Produtos** (uma linha por user product): **SKU**, **Estoque local** e **Prazo (dias)** são editáveis e valem para todos os anúncios do produto. O prazo vai até 60 dias, vazio ou 0 tira, e não vale para produto no Full.
+- **Comparar:** só entra o que mudou em relação ao download. Valor inválido vira erro da linha e não entra.
+- **Aplicar:** relê cada anúncio e pula o que mudou no ML depois do download. Grava preço, SKU e prazo num `PUT /items` por anúncio, o status num `PUT` à parte e o estoque local no depósito do produto (`/user-products/{id}/stock/type/seller_warehouse`, com o `x-version`). Depois relê e confere. O resultado fica em `data/ferramentas/data/mudanca/` e aparece na tela.
+
+```bash
+docker exec ml-app python -m app.ferramentas.mudanca.baixar --status active,paused [--tipo gold_pro] [--envio full]
+docker exec ml-app python -m app.ferramentas.mudanca.comparar planilha.xlsx
+docker exec ml-app python -m app.ferramentas.mudanca.aplicar --plano <id>
+```
+
+## Clonar (`/clonar/`)
+
+Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto do ML (user product), pelo preço da margem alvo.
+
+- **Sem par:** anúncio ativo ou pausado sem nenhum anúncio do outro tipo com o mesmo SKU nem no mesmo produto. Anúncio só com itens grátis fica de fora.
+- **Criar** (um ou até 20 marcados):
+  1. Confere de novo que a outra opção não existe.
+  2. Calcula o preço pela tabela, pela tarifa do tipo novo e pelo frete/adc do original.
+  3. Cria a opção (`POST /user-products/{id}/items`) no envio normal, com o mesmo estoque do produto.
+  4. Relê o anúncio novo a cada 10 s (até 10 vezes) e ajusta o preço até cravar a margem em duas leituras seguidas.
+  5. Se a tarifa ou o frete do original mudou e ele saiu da margem, ajusta o preço dele também (em promoção, só avisa).
+- **GTIN duplicado:** o ML recusa a opção nova quando o GTIN já está num anúncio seu de outra categoria. **Corrigir GTIN** mostra o plano antes: quem fica com o GTIN (o produto do mesmo domínio do catálogo ou, sem catálogo, o SKU solo) e quem passa a "Meu produto não o tem".
+- **Formato de venda:** algumas categorias pedem `UNITS_PER_PACK` sempre que o `SALE_FORMAT` está preenchido. Quando a criação dá esse erro, **Corrigir e tentar de novo** grava os dois campos e cria de novo.
+- O andamento fica em `data/ferramentas/data/clonar-andamento.json` e o resultado em `clonar-historico.json` (lista **Criados**). Depois de criar, o novo e o original são atualizados na planilha de margem.
+
+```bash
+docker exec ml-app python -m app.ferramentas.clonar.pares                # lista os anúncios sem par (só lê o ML)
+docker exec ml-app python -m app.ferramentas.clonar.criar --itens MLB1,MLB2
+docker exec ml-app python -m app.ferramentas.clonar.gtin --item MLB123   # plano do GTIN (só lê)
+```
+
+## Etiquetas (`/etiquetas/`)
+
+Reúne as vendas do Mercado Envios que aguardam NF-e (`invoice_pending`) ou que já têm etiqueta e não foram impressas (`ready_to_print`). As vendas marcadas são processadas em segundo plano, um lote por vez:
+
+1. Emite uma NF-e por venda pelo Faturador do ML (`POST /users/{id}/invoices/orders`), com os dados fiscais dos anúncios.
+2. Acompanha a autorização na SEFAZ e a liberação das etiquetas. Se demorar mais que `ETIQUETAS_AVISO_DEMORA_MIN`, avisa no Discord e continua esperando.
+3. Gera os arquivos do lote: `AAAAMMDD-HHMM_Danfe.pdf` (DANFEs em A4) e o PDF das etiquetas 10x15 com o resumo de separação no fim.
+4. Monta a mensagem para o fornecedor ("Bom dia! Tudo bem? Segue vendas de hoje: …"), com os tratamentos de SKU, os kits e as quantidades por extenso, e cruza os itens com o estoque de devoluções (`ml_estoque`).
+
+O estado do lote fica em `data/etiquetas/estado/`. Se o container reiniciar, o lote continua de onde parou. Os lotes dos últimos 30 dias (`ETIQUETAS_HISTORICO_DIAS`) ficam no histórico, com os PDFs e a mensagem, em `data/etiquetas/output/`.
+
+**Alerta no Discord:** em dias úteis (sem fins de semana e feriados nacionais), entre `ETIQUETAS_ALERTA_INICIO` e `ETIQUETAS_ALERTA_FIM`, o worker confere as etiquetas pendentes. Quando passa de `ETIQUETAS_ALERTA_LIMITE`, menciona o cargo com a contagem e o link da aba. Só menciona de novo se entrar venda nova na fila ou depois de `ETIQUETAS_ALERTA_LEMBRETE_MIN`.
+
+## Boletos
+
+### Níveis de alerta
+
+A regra fica em `php/src/boletos/nivel.php` (tabela e Dash) e é repetida em `app/boletos.py` (Discord). Mudou num, mude no outro.
 
 | Nível | Quando | Cor |
 |---|---|---|
@@ -134,76 +231,82 @@ A regra fica em `src/boletos/nivel.php` (tabela de `/boletos/` e widget do Dash)
 | 🟡 Atenção | não agendado e vence em 4 a 7 dias, ou agendado e vence hoje | `#EAB308` |
 | 🔵 Ok | o resto (só na tabela) | `#3B82F6` |
 
-Os dias são contados a partir do vencimento real (ajustado a fim de semana e feriado), no fuso America/Sao_Paulo.
+Os dias contam a partir do vencimento real (ajustado a fim de semana e feriado), no fuso America/Sao_Paulo.
 
-## Faturas de cartão em PDF (`/contas/`)
+### Aviso no Discord
 
-Contas marcadas como cartão em **Gerenciar contas** ganham um botão 📄 ao lado do valor. O PDF é lido no navegador (pdf.js dos boletos, em `public/contas/fatura-pdf.js`): preenche o valor da fatura e lista as compras parceladas para revisão, com apelido opcional. Se o PDF tiver senha, o app pede num modal.
+O agendador do worker manda o aviso às **08:00** e, às **14:00**, um lembrete que só sai se ainda houver boleto Crítico. É um embed por nível, na cor dele, com menção em cascata: o pior nível do dia marca o cargo dele e os cargos dos níveis abaixo. Se o container estiver parado na hora, o aviso sai quando ele voltar, até 2 horas depois. O que já rodou no dia fica em `data/agendador.json`.
 
-Bancos com leitor: Nubank, PicPay, Original e Itaú. Banco novo = uma entrada em `BANCOS` no `fatura-pdf.js` e o id em `CONTAS_CARTOES` no `api.php`.
+```bash
+docker exec ml-app python -m app.boletos --dry-run              # mostra o payload sem enviar
+docker exec ml-app python -m app.boletos --dry-run --lembrete
+```
 
-Uma compra é reconhecida de um mês para o outro por cartão + descrição + número de parcelas + mês da 1ª parcela, então o apelido acompanha as próximas faturas. A aba **🧾 Parcelas** mostra o que falta pagar e a soma prevista dos próximos meses.
+## Contas (`/contas/`)
 
-Bancos criados antes desse recurso precisam da migração:
+**Faturas de cartão em PDF:** contas marcadas como cartão em **Gerenciar contas** ganham um botão 📄. O PDF é lido no navegador (`php/public/contas/fatura-pdf.js`), preenche o valor da fatura e lista as compras parceladas para revisão, com apelido opcional. Bancos com leitor: Nubank, PicPay, Original e Itaú. Banco novo é uma entrada em `BANCOS` no `fatura-pdf.js` e o id em `CONTAS_CARTOES` no `api.php`. A compra é reconhecida de um mês para o outro por cartão + descrição + número de parcelas + mês da 1ª parcela.
+
+**Assinaturas:** a mesma leitura marca como assinatura os lançamentos que batem com `php/public/contas/assinaturas-conhecidas.js` (Netflix, Spotify, Amazon Prime etc.). Nas faturas seguintes, a cobrança é ligada à assinatura pela descrição e pelo valor. Se só a descrição bater, o valor novo aparece como mudança de preço. Assinatura que não vem na última fatura do cartão aparece como "cancelada?".
 
 ```bash
 mysql contas_pessoais < sql/migracoes/2026-11-16-faturas-pdf.sql
-```
-
-### Assinaturas
-
-A mesma leitura separa os lançamentos à vista e marca como assinatura os que batem com a lista de serviços em `public/contas/assinaturas-conhecidas.js` (Netflix, Spotify, Amazon Prime, Apple.com/bill etc.). Na revisão dá para desmarcar ("não é assinatura", não volta a ser sugerida), dar um apelido ou marcar qualquer outro lançamento.
-
-Nas faturas seguintes a cobrança é ligada à assinatura pela descrição e pelo valor; se só a descrição bater, o valor novo é registrado e aparece como mudança de preço. Assinatura que não vem na última fatura lida do cartão aparece como "cancelada?" na aba **🔁 Assinaturas**, onde dá para confirmar o cancelamento. Serviço novo na lista = uma linha em `SERVICOS`.
-
-Migração:
-
-```bash
 mysql contas_pessoais < sql/migracoes/2026-11-18-assinaturas.sql
 ```
 
-## Alerta no Discord (`alerta/`)
+## Agendamentos
 
-Script Python que roda pelo cron do host, fora do container. Manda um embed por nível, na cor dele, e menciona em cascata: o pior nível do dia marca o cargo dele e os cargos dos níveis abaixo. Assim, quem tem só o cargo Urgente é avisado em dias de Urgente ou Crítico.
+| Quando | O quê | Onde |
+|---|---|---|
+| 08:00 e 14:00 | Aviso dos boletos no Discord | agendador do worker (`app/worker.py`) |
+| a cada 10 min (dias úteis, na janela) | Alerta de etiquetas pendentes | worker |
+| a cada hora | Limpeza do histórico das etiquetas | worker |
+| minuto 5 de cada hora | Rodada das Férias | cron do host |
+| 23:55 | Atualizar da Projeção (vendas, estoque Full e extintos) | cron do host |
 
-```bash
-cd alerta
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cp .env.example .env   # banco, webhook e IDs dos cargos (vazio = nível sem menção)
-```
-
-```bash
-.venv/bin/python main.py --dry-run   # mostra o payload sem enviar
-```
-
-Cron do host:
+Cron do host (Férias e Projeção continuam em PHP até a migração dessas abas):
 
 ```
-0 8 * * * /home/rillis/docker/ml-app/alerta/.venv/bin/python /home/rillis/docker/ml-app/alerta/main.py >> /home/rillis/docker/ml-app/alerta/logs/cron.log 2>&1
-0 14 * * * /home/rillis/docker/ml-app/alerta/.venv/bin/python /home/rillis/docker/ml-app/alerta/main.py --lembrete >> /home/rillis/docker/ml-app/alerta/logs/cron.log 2>&1
+5 * * * * docker exec ml-app-php php /var/www/html/src/ferias/rodada.php >> /home/rillis/docker/ml-app/logs/ferias.log 2>&1
+55 23 * * * docker exec ml-app-php php /var/www/html/src/vendas/sync.php >> /home/rillis/docker/ml-app/logs/vendas.log 2>&1
 ```
-
-O envio das 14:00 (`--lembrete`) só sai se ainda houver boleto Crítico e repete a mensagem inteira. `--limite N` usa só os N primeiros boletos, para testes.
 
 ## Estrutura
 
 ```
-public/   raiz do site (só isto é servido pelo Apache)
-src/      código incluído pelo PHP: auth, sessão, banco, parciais de cada módulo
-sql/      esquemas para criar bancos novos
-alerta/   aviso dos boletos no Discord (Python, roda pelo cron do host)
+app/                  Flask e worker (Python)
+├── web.py            site: abas em Flask, repasse ao PHP, /saude
+├── worker.py         lotes e alerta das etiquetas, agendador
+├── boletos.py        aviso dos boletos no Discord
+├── config.py         configuração geral
+├── menu.json         barra do topo (Flask e PHP)
+├── etiquetas/        aba Etiquetas: rotas, lote, PDFs, mensagem, alerta
+├── ferramentas/      Margem, Clonar e Mudança: rotas, tarefas e os módulos de cada uma
+├── templates/        páginas em Flask (base.html e _nav.html)
+└── static/           Tailwind, ui.js, favicon e js/ das abas em Flask
+php/                  abas em PHP (Apache)
+├── public/           raiz do site do Apache
+└── src/              código incluído pelo PHP
+sql/                  esquemas e migrações do banco
+tests/                testes (pytest)
+data/                 dados do app, fora do Git: etiquetas/, ferramentas/ e agendador.json
 ```
-
-`src/` e o `.env` ficam fora da raiz do site, então o navegador não alcança esses arquivos.
 
 ## Configuração
 
 ```bash
-cp .env.example .env   # e preencha DB_HOST, DB_PORT, DB_USER, DB_PASS
+cp .env.example .env   # e preencha
+mkdir -p data
 ```
 
-O `DOCKER_GID` do `docker-compose.yml` precisa ser o grupo dono do `/var/run/docker.sock` no host (`getent group docker`). É com ele que o Dash lê os logs do `ml-jrf`.
+O `.env.example` traz todas as variáveis, com comentários. As principais:
+
+- **Banco:** `DB_HOST`, `DB_PORT`, `DB_USER` e `DB_PASS` (PHP e Python). `ESTOQUE_DB` e `DB_SSL_CA` para o estoque de devoluções das Etiquetas.
+- **Token do ML:** `ML_TOKENS_URL` e `ML_TOKEN_NOME` (no servidor, o `jrf-dev`).
+- **Discord:** `FERIAS_*`, `ETIQUETAS_DISCORD_*` e `BOLETOS_*`. Vazio = sem aviso.
+- **Margem:** `MARGEM_LUCRO`, `MARGEM_GORDURA`, `MARGEM_IMPOSTO` e `ML_MAX_RPS` são só os valores iniciais. Depois de salvos pela tela, valem os de `data/ferramentas/config.json`.
+- **`AGENDADOR_ATIVO=0`** desliga o aviso dos boletos (para um ambiente de teste).
+
+O `DOCKER_GID` do `docker-compose.yml` precisa ser o grupo dono do `/var/run/docker.sock` no host (`getent group docker`). O PHP usa o socket para ler os logs do `ml-jrf` e para rodar as tarefas pela linha de comando (`docker exec ml-app-php ...`).
 
 ## Deploy
 
@@ -211,4 +314,16 @@ O `DOCKER_GID` do `docker-compose.yml` precisa ser o grupo dono do `/var/run/doc
 docker compose up -d --build
 ```
 
-`public/` e `src/` são montados como somente leitura, então mudanças em PHP entram no ar na hora. Só é preciso rebuild ao mudar o `Dockerfile`. As sessões ficam no volume `dados` e sobrevivem à recriação do container.
+- **Flask** (tudo em `app/`, inclusive templates, scripts e o `menu.json`): vai dentro da imagem. Depois de mudar, rode `docker compose up -d --build app`. Só `data/` é montada.
+- **PHP** (`php/public` e `php/src`): montado no container do PHP, então as mudanças entram no ar na hora. O `app/static` e o `app/menu.json` também são montados nele, mas o Flask, que está na frente, só pega a mudança depois do rebuild.
+- As sessões do PHP ficam no volume `dados` e sobrevivem à recriação do container.
+- `GET /saude` responde 200 com o site, o worker e o PHP no ar. A home (home.rillis.com.br) usa esse endereço.
+
+## Testes
+
+```bash
+docker run --rm -u 1000 -e HOME=/tmp -v "$PWD":/src -w /src ml-app:latest \
+  sh -c "pip install -q --user -r requirements-dev.txt && python -m pytest"
+```
+
+Os testes usam uma pasta de dados temporária, não chamam o ML nem o Discord e sobem um PHP falso para testar o repasse. Para conferir as telas, use o Playwright em `~/docker/ferramentas/navegador/` pela porta local (`http://localhost:51014`).
