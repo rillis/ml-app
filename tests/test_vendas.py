@@ -89,8 +89,8 @@ def test_cliente_tenta_de_novo_e_faz_ping_em_401(monkeypatch):
             return self._js
 
     c = ml.MLClient()
-    monkeypatch.setattr(ml, 'ler_token', lambda: {'token': 't', 'expira_em': 9e9})
-    monkeypatch.setattr(ml, 'ping_token', lambda: pings.append(1))
+    monkeypatch.setattr(ml, 'ler_token', lambda nome=None: {'token': 't', 'expira_em': 9e9})
+    monkeypatch.setattr(ml, 'ping_token', lambda nome=None: pings.append(1))
     monkeypatch.setattr(ml.time, 'sleep', lambda s: None)
     monkeypatch.setattr(c.session, 'request', lambda *a, **k: R(*next(respostas)))
     assert c.get('/x') == {'ok': 1} and pings == [1] and c.contagem['429'] == 1
@@ -106,7 +106,7 @@ def test_post_uma_vez_nao_repete(monkeypatch):
             raise ValueError
 
     c = ml.MLClient()
-    monkeypatch.setattr(ml, 'ler_token', lambda: {'token': 't', 'expira_em': 9e9})
+    monkeypatch.setattr(ml, 'ler_token', lambda nome=None: {'token': 't', 'expira_em': 9e9})
     monkeypatch.setattr(c.session, 'request', lambda *a, **k: chamadas.append(1) or R())
     assert c.post_uma_vez('/nf', {}) == (500, 'erro') and len(chamadas) == 1
 

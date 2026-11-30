@@ -99,12 +99,14 @@ O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba 
 - Dá para mudar o dia final, encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
 - O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium). Produtos ligados a anúncio Full ou com Flex ficam de fora.
 - Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
+- Cada conta do ML tem as suas férias, independentes. As contas são os tokens do ml-tokens, escolhidas no seletor do topo da aba. O mesmo vendedor com dois tokens aparece uma vez só, pelo `ML_TOKEN_NOME`. Conta nova no ml-tokens aparece sozinha na aba.
 
-A rodada (`app/ferias/rodada.py`) roda de hora em hora pelo agendador do worker, no minuto 5, e só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela (ativar hoje, alterar, encerrar e rodar de novo) disparam a rodada num processo à parte, com a saída em `data/ferias.log`. Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`), e o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha.
+A rodada (`app/ferias/rodada.py`) roda de hora em hora pelo agendador do worker, no minuto 5, uma por conta com férias em andamento, cada uma com o seu token, e só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela (ativar hoje, alterar, encerrar e rodar de novo) disparam a rodada num processo à parte, com a saída em `data/ferias.log`. Cada rodada manda um resumo no Discord (`FERIAS_DISCORD_WEBHOOK`), com o nome da conta no título, e o cargo `FERIAS_DISCORD_MENCAO` só é marcado quando há falha.
 
 ```bash
-docker exec ml-app python -m app.ferias --so=MLB123,MLB456 --hoje=2026-12-01   # teste: grava o prazo só nesses anúncios, sem gravar rodada nem avisar
+docker exec ml-app python -m app.ferias --conta=<token> --so=MLB0000000001 --hoje=2026-12-01   # teste: grava o prazo só nesses anúncios, sem gravar rodada nem avisar
 mysql < sql/migracoes/2026-11-27-ferias.sql
+mysql < sql/migracoes/2026-11-30-ferias-contas.sql   # férias por conta (as que já existiam ficam com a conta padrão)
 ```
 
 ## Margem (`/margem/`)

@@ -11,7 +11,12 @@
             <span id="statusTopo" class="text-sm text-gray-400"></span>
         </header>
 
-        <p class="text-xs text-gray-500 mb-6">Em vez de pausar os anúncios (modo férias do ML), coloca prazo de disponibilidade em todos os anúncios ativos e pausados que não são Full, com contagem regressiva: no dia do início o prazo é o total de dias até o dia final e cai 1 a cada meia-noite; no dia final o prazo é 1. No dia seguinte (a volta) o prazo sai e as férias terminam. O prazo vale para o produto: anúncios ligados (Clássico e Premium) mudam juntos. Produtos ligados a um anúncio Full ou com Flex ficam de fora. Se um produto já tinha prazo maior, ele é mantido e volta ao original no fim. Anúncios novos entram na rodada do dia seguinte.</p>
+        <!-- Conta do ML: cada uma tem as suas férias -->
+        <nav id="contas" class="flex flex-wrap gap-2 mb-2" aria-label="Conta"></nav>
+        <p id="avisoContas" class="hidden text-xs text-amber-300 mb-2"></p>
+        <div class="mb-6"></div>
+
+        <p class="text-xs text-gray-500 mb-6">Em vez de pausar os anúncios (modo férias do ML), coloca prazo de disponibilidade em todos os anúncios ativos e pausados que não são Full, com contagem regressiva: no dia do início o prazo é o total de dias até o dia final e cai 1 a cada meia-noite; no dia final o prazo é 1. No dia seguinte (a volta) o prazo sai e as férias terminam. O prazo vale para o produto: anúncios ligados (Clássico e Premium) mudam juntos. Produtos ligados a um anúncio Full ou com Flex ficam de fora. Se um produto já tinha prazo maior, ele é mantido e volta ao original no fim. Anúncios novos entram na rodada do dia seguinte. Cada conta tem as suas férias: escolha a conta acima.</p>
 
         <!-- Sem férias em andamento -->
         <section id="cartaoNovo" class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6 hidden">
@@ -99,6 +104,7 @@
 <script>
 let estado = null;
 let timer = null;
+let conta = new URLSearchParams(location.search).get('conta') || localStorage.getItem('ferias.conta') || '';
 let rapidoAte = 0; // depois de disparar uma rodada, consulta rápido até ela aparecer
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
@@ -160,8 +166,43 @@ function mostrarNovoFim() {
     return fim;
 }
 
+const SELOS = {
+    agendada: ['Agendada', 'bg-amber-900/60 text-amber-200'],
+    ativa: ['Ativa', 'bg-blue-900/60 text-blue-200'],
+    encerrando: ['Encerrando', 'bg-emerald-900/60 text-emerald-200'],
+};
+
+const rotuloConta = () => (estado.contas.find(c => c.conta === estado.conta) || {}).rotulo || estado.conta;
+
+function renderizarContas() {
+    const nav = document.getElementById('contas');
+    nav.innerHTML = estado.contas.map(c => {
+        const sel = c.conta === estado.conta;
+        const f = c.ferias;
+        const selo = f ? `<span class="text-[11px] font-semibold px-1.5 py-0.5 rounded ${SELOS[f.status][1]}">${SELOS[f.status][0]}</span>` : '';
+        const alerta = c.invalido ? '<span class="text-[11px] text-red-300" title="O ML recusou o token: reautorize no ml-tokens">⚠ token</span>' : '';
+        return `<button type="button" data-conta="${esc(c.conta)}" onclick="trocarConta(this.dataset.conta)" ${sel ? 'aria-current="true"' : ''}
+            class="flex items-center gap-2 rounded-lg px-3 py-2 text-sm border transition-colors ${sel ? 'border-blue-500 bg-blue-600/20 text-white' : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-blue-500 hover:text-blue-300'}">
+            <span class="font-semibold">${esc(c.rotulo)}</span>${selo}${alerta}</button>`;
+    }).join('');
+    const aviso = document.getElementById('avisoContas');
+    aviso.textContent = estado.avisoContas || '';
+    aviso.classList.toggle('hidden', !estado.avisoContas);
+}
+
+function trocarConta(nova) {
+    if (nova === conta && estado && estado.conta === nova) return;
+    conta = nova;
+    localStorage.setItem('ferias.conta', conta);
+    history.replaceState(null, '', '?conta=' + encodeURIComponent(conta));
+    ['inicio', 'fim'].forEach(id => { document.getElementById(id).value = ''; });
+    fecharFim();
+    carregar();
+}
+
 function renderizar() {
     const { ferias: f, hoje, rodadas, erros, resumo } = estado;
+    renderizarContas();
     const emAndamento = f && ['agendada', 'ativa', 'encerrando'].includes(f.status);
     document.getElementById('cartaoNovo').classList.toggle('hidden', emAndamento);
     document.getElementById('cartaoAtual').classList.toggle('hidden', !emAndamento);
@@ -185,11 +226,6 @@ function renderizar() {
         const volta = somarDias(f.inicio, dias);
         const prazoHoje = f.status === 'encerrando' ? 0 : Math.max(0, dias - diasEntre(f.inicio, hoje));
         const selo = document.getElementById('atualSelo');
-        const SELOS = {
-            agendada: ['Agendada', 'bg-amber-900/60 text-amber-200'],
-            ativa: ['Ativa', 'bg-blue-900/60 text-blue-200'],
-            encerrando: ['Encerrando', 'bg-emerald-900/60 text-emerald-200'],
-        };
         selo.textContent = SELOS[f.status][0];
         selo.className = `inline-block text-xs font-semibold px-2 py-1 rounded-md mb-2 ${SELOS[f.status][1]}`;
         document.getElementById('atualTitulo').textContent = f.status === 'agendada'
@@ -244,10 +280,19 @@ function agendar(ms) {
 
 async function carregar() {
     try {
-        const r = await fetch('/ferias/api/estado');
+        const pedida = conta;
+        const r = await fetch('/ferias/api/estado' + (pedida ? '?conta=' + encodeURIComponent(pedida) : ''));
         const dados = await r.json();
+        if (r.status === 404 && pedida) {  // conta guardada que não existe mais: volta para a padrão
+            conta = '';
+            localStorage.removeItem('ferias.conta');
+            history.replaceState(null, '', location.pathname);
+            return carregar();
+        }
         if (!r.ok) throw new Error(dados.error || 'Falha ao carregar');
+        if (pedida !== conta) return;  // trocou de conta enquanto carregava
         estado = dados;
+        conta = dados.conta;
         renderizar();
     } catch (e) {
         ML.toast(e.message, 'erro');
@@ -256,7 +301,7 @@ async function carregar() {
 }
 
 async function enviar(acao, campos = {}) {
-    const r = await fetch('/ferias/api/' + acao, { method: 'POST', body: new URLSearchParams(campos) });
+    const r = await fetch('/ferias/api/' + acao, { method: 'POST', body: new URLSearchParams({ ...campos, conta: estado.conta }) });
     const resposta = await r.json();
     if (!r.ok) throw new Error(resposta.error || 'Falha');
     if (resposta.rodando) rapidoAte = Date.now() + 20000;
@@ -284,11 +329,11 @@ function ativar() {
     comBotao('btnAtivar', async () => {
         const agora = inicio === estado.hoje;
         const ok = await ML.confirmar(
-            `${agora ? 'Agora' : 'Em ' + dataSemana(inicio)} todos os anúncios que não são Full recebem ${plural(dias, 'dia', 'dias')} de prazo de disponibilidade, caindo 1 por dia até 1 em ${dataSemana(fim)}; o prazo sai ${dataSemana(somarDias(fim, 1))}. Os anúncios continuam ativos.`,
+            `Conta ${rotuloConta()}: ${agora ? 'agora' : 'em ' + dataSemana(inicio)} todos os anúncios que não são Full recebem ${plural(dias, 'dia', 'dias')} de prazo de disponibilidade, caindo 1 por dia até 1 em ${dataSemana(fim)}; o prazo sai ${dataSemana(somarDias(fim, 1))}. Os anúncios continuam ativos.`,
             { titulo: 'Ativar férias', textoConfirmar: agora ? 'Ativar agora' : 'Agendar' });
         if (!ok) return;
         await enviar('ativar', { inicio, fim });
-        ML.toast(agora ? 'Férias ativadas: gravando o prazo nos anúncios.' : 'Férias agendadas.', 'sucesso');
+        ML.toast(agora ? `Férias ativadas em ${rotuloConta()}: gravando o prazo nos anúncios.` : `Férias agendadas em ${rotuloConta()}.`, 'sucesso');
     });
 }
 
@@ -330,8 +375,8 @@ function encerrar() {
     comBotao('btnEncerrar', async () => {
         const agendada = estado.ferias.status === 'agendada';
         const ok = await ML.confirmar(agendada
-            ? 'Cancelar as férias agendadas? Nenhum anúncio foi mexido ainda.'
-            : 'Tirar o prazo de todos os anúncios agora? Produtos que já tinham prazo antes das férias voltam ao prazo original.',
+            ? `Cancelar as férias agendadas da conta ${rotuloConta()}? Nenhum anúncio foi mexido ainda.`
+            : `Tirar o prazo de todos os anúncios da conta ${rotuloConta()} agora? Produtos que já tinham prazo antes das férias voltam ao prazo original.`,
             { titulo: agendada ? 'Cancelar férias' : 'Encerrar férias', textoConfirmar: agendada ? 'Cancelar férias' : 'Encerrar agora', perigo: true });
         if (!ok) return;
         await enviar('encerrar');

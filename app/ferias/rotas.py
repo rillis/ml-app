@@ -1,4 +1,6 @@
-"""Férias (em /ferias/): agendar, alterar o dia final, encerrar e rodar de novo. Banco ml_vendas.
+"""Férias (em /ferias/): agendar, alterar o dia final, encerrar e rodar de novo, por conta. Banco ml_vendas.
+
+A conta vem em `conta` (nome do token no ml-tokens; sem ela, o token padrão do ml-app). Cada conta tem as suas férias.
 
 Os botões disparam a rodada num processo separado (pode levar minutos). A API mantém o formato do antigo api.php
 ("error" com o código HTTP nas falhas).
@@ -10,8 +12,10 @@ from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, render_template, request
 
-from app import config, db
-from app.ferias import rodada
+from app import config, db, ml
+from app.ferias import contas, rodada
+
+EM_ANDAMENTO = ('agendada', 'ativa', 'encerrando')
 
 
 def _texto(valor):
@@ -30,11 +34,37 @@ class Recusado(Exception):
         self.codigo = codigo
 
 
-def disparar_rodada():
-    """A rodada roda em segundo plano, num processo à parte (o resultado fica no banco)."""
+def disparar_rodada(conta):
+    """A rodada da conta roda em segundo plano, num processo à parte (o resultado fica no banco)."""
     saida = open(config.DADOS / 'ferias.log', 'a')
-    subprocess.Popen([sys.executable, '-m', 'app.ferias', '--forcar'], cwd=config.RAIZ, stdout=saida, stderr=saida,
-                     start_new_session=True)
+    subprocess.Popen([sys.executable, '-m', 'app.ferias', '--forcar', f'--conta={conta}'], cwd=config.RAIZ, stdout=saida,
+                     stderr=saida, start_new_session=True)
+
+
+def lista_contas(con):
+    """(contas, aviso): as do ml-tokens mais as que têm férias em andamento no banco, cada uma com as férias atuais."""
+    lista, aviso = contas.listar()
+    andamento = {l['conta']: l for l in db.consultar(
+        con, 'SELECT conta, status, inicio, dias FROM ferias WHERE status IN (%s, %s, %s) ORDER BY id', list(EM_ANDAMENTO))}
+    for c in andamento:
+        if all(x['conta'] != c for x in lista):
+            lista.append({'conta': c, 'rotulo': c, 'invalido': False, 'fora_do_ml_tokens': True})
+    for c in lista:
+        f = andamento.get(c['conta'])
+        c['ferias'] = {'status': f['status'], 'inicio': _texto(f['inicio']), 'dias': int(f['dias'])} if f else None
+    return lista, aviso
+
+
+def conta_pedida(con):
+    """Conta do pedido (`conta` na URL ou no formulário); sem ela, a padrão do ml-app."""
+    conta = (request.values.get('conta') or ml.token_padrao()).strip()
+    if not conta:
+        raise Recusado('Escolha a conta.')
+    lista, _ = lista_contas(con)
+    c = next((x for x in lista if x['conta'] == conta), None)
+    if c is None:
+        raise Recusado(f'Conta {conta} não encontrada no ml-tokens.', 404)
+    return c
 
 
 def _data(campo):
@@ -55,8 +85,8 @@ def _dias(inicio):
     return dias
 
 
-def estado(con):
-    f = rodada.atual(con) or db.um(con, 'SELECT * FROM ferias ORDER BY id DESC LIMIT 1')
+def estado(con, conta):
+    f = rodada.atual(con, conta) or db.um(con, 'SELECT * FROM ferias WHERE conta = %s ORDER BY id DESC LIMIT 1', [conta])
     rodadas, erros, resumo = [], [], None
     if f:
         rodadas = db.consultar(con, 'SELECT id, dia, prazo, inicio, fim, total, feitos, atualizados, iguais, pulados, falhas, erro '
@@ -66,28 +96,34 @@ def estado(con):
         res = db.um(con, 'SELECT COUNT(*) AS produtos, SUM(atual IS NOT NULL) AS com_prazo, SUM(original IS NOT NULL) AS com_original '
                          'FROM ferias_produtos WHERE ferias_id = %s', [f['id']])
         resumo = {k: int(v or 0) for k, v in res.items()}
+    lista, aviso = lista_contas(con)
     return {
+        'conta': conta, 'contas': lista, 'avisoContas': aviso,
         'hoje': rodada.hoje().isoformat(), 'maxDias': rodada.MAX_DIAS, 'ferias': _linha(f), 'resumo': resumo,
         'rodadas': [_linha(r) for r in rodadas],
         'erros': [{**p, 'anuncios': json.loads(p['anuncios'])} for p in erros],
     }
 
 
-def ativar(con):
-    if rodada.atual(con):
-        raise Recusado('Já existem férias em andamento. Encerre ou cancele antes.', 409)
+def ativar(con, c):
+    if c['invalido']:
+        raise Recusado(f"O ML recusou o token da conta {c['rotulo']}: reautorize com  {ml.reautorizar(c['conta'])}", 409)
+    if c.get('fora_do_ml_tokens'):
+        raise Recusado(f"A conta {c['conta']} não está mais no ml-tokens.", 409)
+    if rodada.atual(con, c['conta']):
+        raise Recusado('Já existem férias em andamento nesta conta. Encerre ou cancele antes.', 409)
     inicio = _data('inicio')
     if inicio is None or inicio < rodada.hoje():
         raise Recusado('Data de início inválida (hoje ou depois).')
     dias = _dias(inicio)
     with con.cursor() as cur:
-        cur.execute("INSERT INTO ferias (inicio, dias, status, criada_em) VALUES (%s, %s, 'agendada', %s)",
-                    [inicio, dias, rodada.agora()])
+        cur.execute("INSERT INTO ferias (conta, inicio, dias, status, criada_em) VALUES (%s, %s, %s, 'agendada', %s)",
+                    [c['conta'], inicio, dias, rodada.agora()])
     return inicio == rodada.hoje()
 
 
-def alterar(con):
-    f = rodada.atual(con)
+def alterar(con, c):
+    f = rodada.atual(con, c['conta'])
     if not f or f['status'] == 'encerrando':
         raise Recusado('Nenhuma férias para alterar.', 409)
     dias = _dias(f['inicio'])
@@ -99,9 +135,9 @@ def alterar(con):
     return f['status'] == 'ativa'
 
 
-def encerrar(con):
+def encerrar(con, c):
     """Tira o prazo agora (ou cancela, se ainda não começou)."""
-    f = rodada.atual(con)
+    f = rodada.atual(con, c['conta'])
     if not f:
         raise Recusado('Nenhuma férias em andamento.', 409)
     with con.cursor() as cur:
@@ -112,9 +148,9 @@ def encerrar(con):
     return True
 
 
-def rodar(con):
+def rodar(con, c):
     """Refaz a rodada de hoje (ex.: depois de falhas)."""
-    f = rodada.atual(con)
+    f = rodada.atual(con, c['conta'])
     if not f or f['status'] == 'agendada':
         raise Recusado('Nenhuma férias ativa.', 409)
     return True
@@ -132,8 +168,11 @@ def criar_blueprint():
 
     @app.get('/api/estado')
     def api_estado():
-        with db.conectar('ml_vendas') as con:
-            return jsonify(estado(con))
+        try:
+            with db.conectar('ml_vendas') as con:
+                return jsonify(estado(con, conta_pedida(con)['conta']))
+        except Recusado as e:
+            return jsonify({'error': str(e)}), e.codigo
 
     @app.post('/api/<acao>')
     def api_acao(acao):
@@ -141,12 +180,13 @@ def criar_blueprint():
             return jsonify({'error': 'Ação inválida'}), 400
         try:
             with db.transacao('ml_vendas') as con:
-                rodando = ACOES[acao](con)
+                c = conta_pedida(con)
+                rodando = ACOES[acao](con, c)
         except Recusado as e:
             return jsonify({'error': str(e)}), e.codigo
         if rodando:
             try:
-                disparar_rodada()
+                disparar_rodada(c['conta'])
             except OSError as e:
                 return jsonify({'error': f'Não consegui iniciar a rodada: {e}'}), 500
         return jsonify({'ok': True, 'rodando': rodando})

@@ -83,14 +83,24 @@ def rodar_agenda():
             log.exception('Falha na tarefa agendada %s', nome)
 
 
-def _ferias():
+def _ferias(conta):
     try:
-        r = ferias.rodar()
+        r = ferias.rodar(conta)
     except Exception:
-        log.exception('Falha na rodada das Férias')
+        log.exception('Falha na rodada das Férias (%s)', conta)
         return
-    if r.get('pulado') != 'Sem férias em andamento':  # sem férias, não enche o log
-        log.info('Férias: %s', r)
+    log.info('Férias (%s): %s', conta, r)
+
+
+def _ferias_todas():
+    """Uma thread por conta com férias em andamento: as contas rodam em paralelo, cada uma com o seu token."""
+    try:
+        lista = ferias.contas_em_andamento()
+    except Exception:
+        log.exception('Falha ao ler as contas com férias')
+        return
+    for conta in lista:
+        threading.Thread(target=_ferias, args=(conta,), daemon=True, name=f'ferias-{conta}').start()
 
 
 def rodar_ferias_da_hora(agora=None):
@@ -104,7 +114,7 @@ def rodar_ferias_da_hora(agora=None):
         return False
     estado['ferias'] = hora
     _gravar_agenda(estado)
-    threading.Thread(target=_ferias, daemon=True, name='ferias').start()
+    threading.Thread(target=_ferias_todas, daemon=True, name='ferias').start()
     return True
 
 

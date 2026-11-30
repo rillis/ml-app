@@ -2,8 +2,9 @@
 
 No dia de início o prazo é `dias`; a cada dia cai 1; no dia inicio + dias o prazo sai e as férias terminam.
 O prazo vale para o user product: um PUT por produto muda todos os anúncios ligados a ele.
-Roda de hora em hora pelo agendador do worker (só trabalha quando o prazo do dia ainda não foi gravado) e pelos
-botões da aba, em segundo plano. Usa a mesma trava do MySQL (ml_ferias) do antigo rodada.php.
+Cada conta do ML (token do ml-tokens, coluna ferias.conta) tem as suas férias e a sua rodada, com trava própria
+no MySQL (ml_ferias:<conta>). Roda de hora em hora pelo agendador do worker (só trabalha quando o prazo do dia
+ainda não foi gravado) e pelos botões da aba, em segundo plano.
 """
 import json
 import logging
@@ -12,6 +13,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app import config, db, discord
+from app.ferias import contas
 from app.ml import MLError
 
 FUSO = ZoneInfo('America/Sao_Paulo')
@@ -33,9 +35,16 @@ def hoje():
     return datetime.now(FUSO).date()
 
 
-def atual(con):
-    """Férias em andamento (agendada, ativa ou encerrando); só existe uma por vez."""
-    return db.um(con, "SELECT * FROM ferias WHERE status IN ('agendada', 'ativa', 'encerrando') ORDER BY id DESC LIMIT 1")
+def atual(con, conta):
+    """Férias em andamento da conta (agendada, ativa ou encerrando); só existe uma por vez em cada conta."""
+    return db.um(con, "SELECT * FROM ferias WHERE conta = %s AND status IN ('agendada', 'ativa', 'encerrando') "
+                      'ORDER BY id DESC LIMIT 1', [conta])
+
+
+def contas_em_andamento(con):
+    """Contas com férias agendadas, ativas ou encerrando (as que a rodada da hora precisa olhar)."""
+    return [l['conta'] for l in db.consultar(
+        con, "SELECT DISTINCT conta FROM ferias WHERE status IN ('agendada', 'ativa', 'encerrando') ORDER BY conta")]
 
 
 def alvo(f, dia):
@@ -124,17 +133,18 @@ def avisar(f, dia, alvo_, r, erro):
     if not webhook:
         return
     mencao = config.FERIAS_DISCORD_MENCAO
+    nome = f"🏖️ Férias · {contas.rotulo(f['conta'])}"
     agir = erro is not None or r.get('falhas', 0) > 0
     volta = f['inicio'] + timedelta(days=int(f['dias']))
     curta = lambda d: d.strftime('%d/%m')  # noqa: E731
     if erro is not None:
-        titulo, texto = '🏖️ Férias: a rodada falhou', erro
+        titulo, texto = f'{nome}: a rodada falhou', erro
     elif alvo_ == 0:
-        titulo = '🏖️ Férias: prazo não saiu de todos os anúncios' if r['falhas'] else '🏖️ Férias encerradas'
+        titulo = f'{nome}: prazo não saiu de todos os anúncios' if r['falhas'] else f'{nome}: férias encerradas'
         texto = (f"Faltam {r['falhas']} produto(s) para tirar o prazo. Tento de novo na próxima hora (até {TENTATIVAS_DIA} rodadas por dia)."
                  if r['falhas'] else f"Prazo tirado de {r['atualizados']} produto(s). Os anúncios voltaram ao normal.")
     else:
-        titulo = f"🏖️ Férias: prazo de hoje {alvo_} {'dia' if alvo_ == 1 else 'dias'}"
+        titulo = f"{nome}: prazo de hoje {alvo_} {'dia' if alvo_ == 1 else 'dias'}"
         texto = (f'Volta em {curta(volta)} (o prazo sai nesse dia).\n'
                  f"Atualizados: {r['atualizados']} · já estavam certos: {r['iguais']} · fora (Full/Flex): {r['pulados']} · falhas: {r['falhas']}")
         if r['falhas']:
@@ -142,27 +152,29 @@ def avisar(f, dia, alvo_, r, erro):
     embed = {'title': titulo, 'description': texto, 'color': 0xEF4444 if agir else (0x10B981 if alvo_ == 0 else 0x3B82F6),
              'footer': {'text': f'Dia {curta(dia)}'}}
     if config.PAINEL_URL:
-        embed['url'] = config.PAINEL_URL + '/ferias/'
+        embed['url'] = config.PAINEL_URL + '/ferias/?conta=' + f['conta']
     discord.enviar(webhook, {'content': f'<@&{mencao}>' if agir and mencao else '',
                              'allowed_mentions': {'roles': [mencao] if agir and mencao else []}, 'embeds': [embed]})
 
 
-def rodar(ml, con, so=None, dia=None, forcar=False, sem_discord=False):
-    """Uma rodada. so = só estes anúncios (teste: não grava rodada nem status e não avisa). con em autocommit."""
+def rodar(ml, con, conta, so=None, dia=None, forcar=False, sem_discord=False):
+    """Uma rodada da conta (ml com o token dela). so = só estes anúncios (teste: não grava rodada nem status e não
+    avisa). con em autocommit."""
     teste = so is not None
     dia = dia or hoje()
     com_discord = not teste and not sem_discord
+    trava = f'ml_ferias:{conta}'
     # Pelos botões (forcar) espera a rodada em andamento terminar ou ser interrompida
-    if not db.um(con, 'SELECT GET_LOCK(%s, %s) AS ok', ['ml_ferias', 1200 if forcar else 0])['ok']:
+    if not db.um(con, 'SELECT GET_LOCK(%s, %s) AS ok', [trava, 1200 if forcar else 0])['ok']:
         return {'pulado': 'Já existe uma rodada em andamento'}
     try:
-        return _rodar(ml, con, so, dia, forcar, teste, com_discord)
+        return _rodar(ml, con, conta, so, dia, forcar, teste, com_discord)
     finally:
-        db.um(con, 'SELECT RELEASE_LOCK(%s) AS ok', ['ml_ferias'])
+        db.um(con, 'SELECT RELEASE_LOCK(%s) AS ok', [trava])
 
 
-def _rodar(ml, con, so, dia, forcar, teste, com_discord):
-    f = atual(con)
+def _rodar(ml, con, conta, so, dia, forcar, teste, com_discord):
+    f = atual(con, conta)
     if not f:
         return {'pulado': 'Sem férias em andamento'}
     alvo_ = alvo(f, dia)
@@ -272,7 +284,7 @@ def _rodar(ml, con, so, dia, forcar, teste, com_discord):
     if com_discord:
         avisar(f, dia, alvo_, r, None)
     r.pop('feitos')
-    return {'ferias': int(f['id']), 'dia': dia.isoformat(), 'prazo': alvo_, 'teste': teste, **r}
+    return {'ferias': int(f['id']), 'conta': conta, 'dia': dia.isoformat(), 'prazo': alvo_, 'teste': teste, **r}
 
 
 def para_data(texto):

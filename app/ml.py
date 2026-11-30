@@ -27,16 +27,21 @@ class MLError(Exception):
 
 # ------------------------------------------------------------------ ml-tokens
 
-def _tokens():
+def _tokens(nome=None):
+    """(url do ml-tokens, nome do token). nome=None: o token padrão do ml-app (ML_TOKEN_NOME)."""
     url = (os.environ.get('ML_TOKENS_URL') or '').rstrip('/')
-    nome = os.environ.get('ML_TOKEN_NOME') or ''
+    nome = nome or os.environ.get('ML_TOKEN_NOME') or ''
     if not url or not nome:
         raise RuntimeError('Preencha ML_TOKENS_URL e ML_TOKEN_NOME no .env do ml-app')
     return url, nome
 
 
-def reautorizar():
-    nome = os.environ.get('ML_TOKEN_NOME') or '<nome>'
+def token_padrao():
+    return os.environ.get('ML_TOKEN_NOME') or ''
+
+
+def reautorizar(nome=None):
+    nome = nome or os.environ.get('ML_TOKEN_NOME') or '<nome>'
     return f'docker exec -it ml-tokens python -m scripts.autorizar {nome}'
 
 
@@ -53,25 +58,33 @@ def _tokens_api(metodo, caminho):
         return r.status_code, {}
 
 
-def _resposta_token(st, js):
+def _resposta_token(nome, st, js):
     if st == 200:
         return js
-    _, nome = _tokens()
     if st == 503:
-        raise MLError(401, 'ml-tokens', f'token {nome} recusado pelo ML: reautorize com  {reautorizar()}')
+        raise MLError(401, 'ml-tokens', f'token {nome} recusado pelo ML: reautorize com  {reautorizar(nome)}')
     raise MLError(st or 'rede', 'ml-tokens', js.get('erro') or js.get('status') or 'sem resposta do ml-tokens')
 
 
-def ler_token():
-    """{'token', 'user_id', 'expira_em', ...} do ml-tokens."""
-    _, nome = _tokens()
-    return _resposta_token(*_tokens_api('GET', f'/token/{nome}'))
+def ler_token(nome=None):
+    """{'token', 'user_id', 'expira_em', ...} do ml-tokens. nome=None: o token padrão (ML_TOKEN_NOME)."""
+    _, nome = _tokens(nome)
+    return _resposta_token(nome, *_tokens_api('GET', f'/token/{nome}'))
 
 
-def ping_token():
+def ping_token(nome=None):
     """Depois de um 401: o ml-tokens confere o token e renova se precisar."""
-    _, nome = _tokens()
-    return _resposta_token(*_tokens_api('POST', f'/token/{nome}/ping'))
+    _, nome = _tokens(nome)
+    return _resposta_token(nome, *_tokens_api('POST', f'/token/{nome}/ping'))
+
+
+def listar_tokens():
+    """Tokens do ml-tokens, sem os valores ([{'nome', 'app', 'nickname', 'user_id', 'invalido', ...}]).
+    Levanta RuntimeError se o ml-tokens não estiver configurado ou não responder."""
+    st, js = _tokens_api('GET', '/status')
+    if st != 200:
+        raise RuntimeError(f'o ml-tokens não respondeu ({js.get("erro") or st})')
+    return js.get('tokens') or []
 
 
 def estado_token():
@@ -98,8 +111,10 @@ class MLClient:
     TENTATIVAS = 4
     TIMEOUT = 60
 
-    def __init__(self, rps=0, log_=None):
+    def __init__(self, rps=0, log_=None, token=None):
+        """token: nome do token no ml-tokens (None = o padrão do ML_TOKEN_NOME; o Férias usa o de cada conta)."""
         self.log = log_ or log  # as ferramentas mandam o log da busca, que vai para o margem.log
+        self.token_nome = token
         self.session = requests.Session()
         self._intervalo = 1.0 / rps if rps and rps > 0 else 0
         self._ultima = 0.0
@@ -123,7 +138,7 @@ class MLClient:
         with self._tok_lock:
             t = self._tok
             if novo or not t or t.get('expira_em', 0) - 60 < time.time():
-                t = self._tok = ler_token()
+                t = self._tok = ler_token(self.token_nome)
             return t['token']
 
     def requisitar(self, metodo, caminho, params=None, corpo=None, headers=None, repetir=True, repetir_403=False):
@@ -148,7 +163,7 @@ class MLClient:
                 raise MLError('rede', url, e) from None
             if r.status_code == 401 and not pingou:
                 self.log.warning(f'401 em {curta}: pedindo ao ml-tokens para conferir o token')
-                ping_token()
+                ping_token(self.token_nome)
                 self._token(novo=True)
                 pingou = True
                 tentativa -= 1

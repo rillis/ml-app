@@ -30,7 +30,7 @@ class Banco:
 
     def __init__(self, ferias):
         self.ferias = ferias
-        self.rodadas, self.produtos = [], {}
+        self.rodadas, self.produtos, self.locks = [], {}, []
 
     def cursor(self):
         b = self
@@ -48,9 +48,11 @@ class Banco:
             def execute(s, sql, a=None):
                 s.r = []
                 if 'GET_LOCK' in sql or 'RELEASE_LOCK' in sql:
+                    b.locks.append(a[0])
                     s.r = [{'ok': 1}]
-                elif sql.startswith('SELECT * FROM ferias WHERE status IN'):
-                    s.r = [dict(b.ferias)] if b.ferias['status'] in ('agendada', 'ativa', 'encerrando') else []
+                elif sql.startswith('SELECT * FROM ferias WHERE conta = %s AND status IN'):
+                    b.locks.append(('atual', a[0]))
+                    s.r = [dict(b.ferias)] if b.ferias['status'] in ('agendada', 'ativa', 'encerrando') and a[0] == b.ferias['conta'] else []
                 elif sql.startswith('SELECT COUNT(*) AS rodadas'):
                     rs = [r for r in b.rodadas if (r['dia'], r['prazo']) == (a[1], a[2])]
                     s.r = [{'rodadas': len(rs), 'ok': sum(1 for r in rs if r['fim'] and not r['falhas'] and not r['erro'])}]
@@ -128,7 +130,7 @@ def _item(up, prazo=None, full=False):
 @pytest.fixture()
 def cenario(monkeypatch):
     monkeypatch.setattr(rodada, 'avisar', lambda *a: None)
-    ferias = {'id': 1, 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10}
+    ferias = {'id': 1, 'conta': 'loja', 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10}
     ml = ML({'MLB1': _item('UP1'), 'MLB2': _item('UP1'), 'MLB3': _item('UP2', prazo=30), 'MLB4': _item('UP3', full=True),
              'MLB5': _item('UP4')}, recusa={'MLB5'})
     return Banco(ferias), ml
@@ -137,8 +139,9 @@ def cenario(monkeypatch):
 def test_ciclo_completo(cenario):
     banco, ml = cenario
     dia1 = date(2026, 12, 11)
-    r = rodada.rodar(ml, banco, dia=dia1)
-    assert r == {'ferias': 1, 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 4, 'atualizados': 1, 'iguais': 1,
+    r = rodada.rodar(ml, banco, 'loja', dia=dia1)
+    assert banco.locks[:2] == ['ml_ferias:loja', ('atual', 'loja')]
+    assert r == {'ferias': 1, 'conta': 'loja', 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 4, 'atualizados': 1, 'iguais': 1,
                  'pulados': 1, 'falhas': 1}
     assert banco.ferias['status'] == 'ativa'
     assert ml.puts == [('MLB1', '10 dias'), ('MLB5', '10 dias')]  # um PUT por produto; o prazo 30 não baixa; Full fica fora
@@ -147,15 +150,15 @@ def test_ciclo_completo(cenario):
 
     # De novo na mesma hora: já tem rodada com falha, então tenta de novo (até 4 por dia)
     ml.recusa.clear()
-    assert rodada.rodar(ml, banco, dia=dia1)['atualizados'] == 1
-    assert rodada.rodar(ml, banco, dia=dia1) == {'pulado': 'Rodada de hoje já feita'}
+    assert rodada.rodar(ml, banco, 'loja', dia=dia1)['atualizados'] == 1
+    assert rodada.rodar(ml, banco, 'loja', dia=dia1) == {'pulado': 'Rodada de hoje já feita'}
 
     # Dia seguinte: prazo 9 (o produto com 30 continua com 30)
-    r = rodada.rodar(ml, banco, dia=dia1 + timedelta(days=1))
+    r = rodada.rodar(ml, banco, 'loja', dia=dia1 + timedelta(days=1))
     assert r['prazo'] == 9 and r['atualizados'] == 2 and banco.produtos['UP2']['atual'] == 30
 
     # Fim: volta cada produto ao que tinha antes (sem prazo) e encerra
-    r = rodada.rodar(ml, banco, dia=dia1 + timedelta(days=10))
+    r = rodada.rodar(ml, banco, 'loja', dia=dia1 + timedelta(days=10))
     assert r['prazo'] == 0 and r['atualizados'] == 2 and r['falhas'] == 0
     assert ml.puts[-2:] == [('MLB1', None), ('MLB5', None)]
     assert banco.ferias['status'] == 'encerrada'
@@ -163,15 +166,16 @@ def test_ciclo_completo(cenario):
 
 def test_antes_do_inicio_e_sem_ferias(cenario):
     banco, ml = cenario
-    assert rodada.rodar(ml, banco, dia=date(2026, 12, 1)) == {'pulado': 'Férias agendadas para 2026-12-11'}
+    assert rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 1)) == {'pulado': 'Férias agendadas para 2026-12-11'}
+    assert rodada.rodar(ml, banco, 'outra', dia=date(2026, 12, 11)) == {'pulado': 'Sem férias em andamento'}
     banco.ferias['status'] = 'cancelada'
-    assert rodada.rodar(ml, banco) == {'pulado': 'Sem férias em andamento'}
+    assert rodada.rodar(ml, banco, 'loja') == {'pulado': 'Sem férias em andamento'}
     assert ml.puts == []
 
 
 def test_teste_com_so_nao_grava_rodada(cenario):
     banco, ml = cenario
-    r = rodada.rodar(ml, banco, so=['MLB3'], dia=date(2026, 12, 11))
+    r = rodada.rodar(ml, banco, 'loja', so=['MLB3'], dia=date(2026, 12, 11))
     assert r['teste'] is True and banco.rodadas == [] and banco.ferias['status'] == 'agendada'
 
 
@@ -184,7 +188,7 @@ def test_interrompida_pela_tela(cenario, monkeypatch):
         banco.ferias['dias'] = 5  # alguém mudou o dia final pela tela
         return original(self, *a, **k)
     monkeypatch.setattr(ML, 'requisitar', muda_no_meio)
-    r = rodada.rodar(ml, banco, dia=date(2026, 12, 11))
+    r = rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 11))
     assert r['interrompida'] is True and banco.rodadas[-1]['erro'].startswith('Interrompida')
 
 
@@ -193,12 +197,17 @@ def test_interrompida_pela_tela(cenario, monkeypatch):
 @pytest.fixture()
 def api(cliente, monkeypatch):
     disparos = []
-    monkeypatch.setattr(rotas, 'disparar_rodada', lambda: disparos.append(1))
+    monkeypatch.setattr(rotas, 'disparar_rodada', lambda conta: disparos.append(conta))
     monkeypatch.setattr(rodada, 'hoje', lambda: date(2026, 12, 1))
+    monkeypatch.setattr(rotas.ml, 'token_padrao', lambda: 'loja')
+    monkeypatch.setattr(rotas.contas, 'listar', lambda: ([{'conta': 'loja', 'rotulo': 'LOJA', 'invalido': False},
+                                                          {'conta': 'mae', 'rotulo': 'MAE', 'invalido': False},
+                                                          {'conta': 'velha', 'rotulo': 'VELHA', 'invalido': True}], None))
     return cliente, disparos
 
 
 def _con_com(monkeypatch, atual):
+    """atual: {conta: férias em andamento}."""
     gravado = []
 
     class Con:
@@ -221,24 +230,31 @@ def _con_com(monkeypatch, atual):
         def __exit__(self, *a):
             pass
     monkeypatch.setattr(rotas.db, 'transacao', lambda banco: Abre())
-    monkeypatch.setattr(rodada, 'atual', lambda con: atual)
+    monkeypatch.setattr(rotas.db, 'consultar', lambda con, sql, a=None: [])
+    monkeypatch.setattr(rodada, 'atual', lambda con, conta: atual.get(conta))
     return gravado
 
 
 def test_ativar_valida_e_dispara_so_quando_comeca_hoje(api, monkeypatch):
     cliente, disparos = api
-    gravado = _con_com(monkeypatch, None)
+    gravado = _con_com(monkeypatch, {'loja': {'id': 1, 'status': 'ativa', 'inicio': date(2026, 12, 1), 'dias': 5}})
+    # A conta padrão já está de férias; a da mãe é independente
     r = cliente.post('/ferias/api/ativar', data={'inicio': '2026-12-01', 'fim': '2026-12-05'})
-    assert r.get_json() == {'ok': True, 'rodando': True} and disparos == [1]
-    assert gravado[0][0].startswith('INSERT INTO ferias') and gravado[0][1][:2] == [date(2026, 12, 1), 5]
-    r = cliente.post('/ferias/api/ativar', data={'inicio': '2026-12-10', 'fim': '2027-03-01'})
+    assert r.status_code == 409 and disparos == []
+    r = cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-12-01', 'fim': '2026-12-05'})
+    assert r.get_json() == {'ok': True, 'rodando': True} and disparos == ['mae']
+    assert gravado[0][0].startswith('INSERT INTO ferias') and gravado[0][1][:3] == ['mae', date(2026, 12, 1), 5]
+    assert cliente.post('/ferias/api/ativar', data={'conta': 'velha', 'inicio': '2026-12-01', 'fim': '2026-12-05'}).status_code == 409
+    assert cliente.post('/ferias/api/ativar', data={'conta': 'sumiu', 'inicio': '2026-12-01', 'fim': '2026-12-05'}).status_code == 404
+    r = cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-12-10', 'fim': '2027-03-01'})
     assert r.status_code == 400 and 'No máximo 60 dias' in r.get_json()['error']
-    assert cliente.post('/ferias/api/ativar', data={'inicio': '2026-11-01', 'fim': '2026-11-02'}).status_code == 400
+    assert cliente.post('/ferias/api/ativar', data={'conta': 'mae', 'inicio': '2026-11-01', 'fim': '2026-11-02'}).status_code == 400
 
 
 def test_encerrar_agendada_cancela_sem_rodar(api, monkeypatch):
     cliente, disparos = api
-    gravado = _con_com(monkeypatch, {'id': 1, 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 25})
+    gravado = _con_com(monkeypatch, {'loja': {'id': 1, 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 25}})
+    assert cliente.post('/ferias/api/encerrar', data={'conta': 'mae'}).status_code == 409  # a da mãe não tem férias
     assert cliente.post('/ferias/api/encerrar').get_json() == {'ok': True, 'rodando': False}
     assert disparos == [] and "status = 'cancelada'" in gravado[0][0]
     assert cliente.post('/ferias/api/rodar').status_code == 409
@@ -252,14 +268,21 @@ def test_agenda_de_hora_em_hora(monkeypatch):
     estado = {}
     monkeypatch.setattr(worker, '_ler_agenda', lambda: dict(estado))
     monkeypatch.setattr(worker, '_gravar_agenda', lambda e: estado.update(e))
-    monkeypatch.setattr(worker.threading, 'Thread', lambda **k: type('T', (), {'start': lambda s: None})())
+    threads = []
+    monkeypatch.setattr(worker.threading, 'Thread', lambda **k: type('T', (), {'start': lambda s: threads.append(k)})())
     h = datetime(2026, 12, 11, 10, 4, tzinfo=rodada.FUSO)
     assert worker.rodar_ferias_da_hora(h) is False
     assert worker.rodar_ferias_da_hora(h.replace(minute=5)) is True
     assert worker.rodar_ferias_da_hora(h.replace(minute=40)) is False
     assert worker.rodar_ferias_da_hora(h.replace(hour=11, minute=7)) is True
 
+    # Cada conta com férias roda na sua thread, com o seu token
+    monkeypatch.setattr(worker.ferias, 'contas_em_andamento', lambda: ['loja', 'mae'])
+    threads.clear()
+    worker._ferias_todas()
+    assert [t['args'] for t in threads] == [('loja',), ('mae',)]
+
 
 def test_pagina(cliente):
     html = cliente.get('/ferias/').get_data(as_text=True)
-    assert "fetch('/ferias/api/estado')" in html and 'href="/ferias/" aria-current="page"' in html
+    assert "fetch('/ferias/api/estado'" in html and 'id="contas"' in html and 'href="/ferias/" aria-current="page"' in html

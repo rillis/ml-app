@@ -92,11 +92,13 @@ CREATE TABLE IF NOT EXISTS ml_vendas.anuncios_extintos (
 
 CREATE TABLE IF NOT EXISTS ml_vendas.ferias (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    conta VARCHAR(40) NOT NULL DEFAULT '', -- nome do token no ml-tokens (cada conta tem as suas férias)
     inicio DATE NOT NULL,           -- dia em que o prazo começa com `dias`
     dias TINYINT UNSIGNED NOT NULL, -- 1 a 60; no dia inicio + dias o prazo chega a 0 e sai
     status ENUM('agendada', 'ativa', 'encerrando', 'encerrada', 'cancelada') NOT NULL DEFAULT 'agendada',
     criada_em DATETIME NOT NULL,
-    encerrada_em DATETIME NULL
+    encerrada_em DATETIME NULL,
+    KEY conta_status (conta, status)
 );
 
 -- Um registro por user product (o prazo vale para todos os anúncios ligados a ele)
