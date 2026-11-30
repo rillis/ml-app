@@ -27,7 +27,7 @@ A tela pede ao `api.php` dois blocos separados:
 - **ML** (`?r=ml`, a cada 2 min): perguntas sem resposta, reclamações abertas e o resumo das etiquetas (do ml-etiquetas-web). Quando chega um evento novo pelo webhook, a tela pede esse bloco na hora. O resultado fica em cache por 100 s em `/var/lib/ml-app/dash-ml.json`, para várias abas abertas não repetirem as consultas.
 - O card de etiquetas só fica vermelho em dia útil até as 18h; em fim de semana, feriado (tabela `ml_boletos.feriados`) ou depois das 18h fica verde, com o aviso "fora do expediente".
 
-Como o `tokens.json` do `ml-jrf` só é lido pelo root, o bloco do ML e a resposta de perguntas rodam pela linha de comando (`src/dash/ml.php`), como o Atualizar de Vendas:
+O bloco do ML e a resposta de perguntas rodam pela linha de comando (`src/dash/ml.php`), como o Atualizar de Vendas:
 
 ```bash
 docker exec ml-app php /var/www/html/src/dash/ml.php dados --forcar
@@ -63,7 +63,7 @@ Carga completa pela linha de comando (refaz tudo desde `VENDAS_INICIO`, sem apag
 docker exec ml-app php /var/www/html/src/vendas/sync.php --carga
 ```
 
-Sem `--carga`, o comando faz o mesmo que o botão. O token vem do `tokens.json` do `ml-jrf`, montado em `/ml-jrf` só para leitura; em 401 a cópia chama o ping de token do `ml-jrf`.
+Sem `--carga`, o comando faz o mesmo que o botão. O token vem do [ml-tokens](https://github.com/rillis/ml-tokens) (`ML_TOKENS_URL` e `ML_TOKEN_NOME`); em 401 a cópia chama o ping do ml-tokens e busca o token de novo.
 
 Criar o banco:
 
@@ -103,7 +103,7 @@ O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba 
 - Produto que já tinha prazo antes das férias fica com o maior dos dois e volta ao prazo original no fim.
 - Anúncios novos entram na rodada do dia seguinte.
 
-A rodada fica em `src/ferias/rodada.php` e roda como root no container (o `tokens.json` do `ml-jrf` só é lido pelo dono). O cron do host chama de hora em hora; ela só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela disparam a rodada em segundo plano e a tela mostra o progresso.
+A rodada fica em `src/ferias/rodada.php` e roda pela linha de comando no container. O cron do host chama de hora em hora; ela só trabalha quando o prazo do dia ainda não foi gravado. Se algum produto falhar, tenta de novo nas horas seguintes, até 4 rodadas por dia. Os botões da tela disparam a rodada em segundo plano e a tela mostra o progresso.
 
 ```
 5 * * * * docker exec ml-app php /var/www/html/src/ferias/rodada.php >> /home/rillis/docker/ml-app/logs/ferias.log 2>&1

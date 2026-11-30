@@ -1277,29 +1277,6 @@ function ligarEventos() {
 
     $$('[data-tabela]').forEach(s => s.querySelector('input[type=file]').addEventListener('change', e => trocarTabela(s.dataset.tabela, e.target)));
 
-    $('#btnGerarLink').addEventListener('click', async () => {
-        try {
-            const { url } = await postJson('acesso_url');
-            const link = $('#linkAutorizar');
-            link.href = url;
-            link.textContent = url;
-            $('#formAutorizar').classList.remove('hidden');
-        } catch (e) {
-            ML.toast(e.message, 'erro');
-        }
-    });
-    $('#formAutorizar').addEventListener('submit', async e => {
-        e.preventDefault();
-        try {
-            const r = await postJson('acesso_concluir', { retorno: $('#campoRetorno').value });
-            ML.toast(`Autorizado: ${r.nickname} (id ${r.id}).`, 'sucesso');
-            $('#formAutorizar').classList.add('hidden');
-            $('#campoRetorno').value = '';
-            await carregarEstado();
-        } catch (e2) {
-            ML.toast(e2.message, 'erro');
-        }
-    });
     $('#formRps').addEventListener('submit', e => {
         e.preventDefault();
         salvarConfig({ rps: $('#campoRps').value }, 'Limite salvo. Vale a partir da próxima busca.');

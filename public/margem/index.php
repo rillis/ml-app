@@ -549,19 +549,8 @@ $classeTh = 'font-medium py-2 px-2 sm:px-3 cursor-pointer select-none hover:text
         <div data-secao="acesso" class="hidden">
             <section class="<?= $classeCartao ?>">
                 <h2 class="text-lg font-semibold text-gray-200 mb-1">Acesso ao ML</h2>
-                <p class="text-xs text-gray-500 mb-3">App do ML próprio do ml-tools, separado do ml-jrf. O token renova sozinho.</p>
+                <p class="text-xs text-gray-500 mb-3">O token é guardado e renovado pelo ml-tokens.</p>
                 <p id="infoToken" class="text-sm"></p>
-                <p class="text-sm text-gray-400 mt-3">Só é preciso autorizar de novo se o ML recusar o acesso (ex.: 6 meses sem uso, permissão revogada).</p>
-                <button id="btnGerarLink" type="button" class="<?= $classeBotao ?> mt-3">🔗 Gerar link de autorização</button>
-                <form id="formAutorizar" class="hidden mt-4 pt-4 border-t border-gray-700 space-y-3">
-                    <p class="text-sm text-gray-300">1. Abra o link logado na <strong>conta principal</strong> da loja e autorize:</p>
-                    <a id="linkAutorizar" href="#" target="_blank" rel="noopener" class="block text-sm text-blue-400 hover:text-blue-300 break-all"></a>
-                    <p class="text-sm text-gray-300">2. Copie a URL para onde o ML redirecionou e cole aqui:</p>
-                    <div class="flex flex-wrap gap-2">
-                        <input id="campoRetorno" type="text" placeholder="https://…?code=…&state=…" class="<?= $classeCampo ?> flex-1 min-w-[14rem]">
-                        <button type="submit" class="<?= $classePrimario ?>">Concluir</button>
-                    </div>
-                </form>
             </section>
             <form id="formRps" class="<?= $classeCartao ?>">
                 <h2 class="text-lg font-semibold text-gray-200 mb-1">Requisições por segundo</h2>

@@ -8,19 +8,36 @@
 require_once __DIR__ . '/../db.php';
 
 const VENDAS_API = 'https://api.mercadolibre.com';
-const VENDAS_PING = 'http://192.168.15.11:52003/token/ping';
 const VENDAS_POR_PAGINA = 51; // máximo aceito pelo /orders/search
 const VENDAS_FOLGA_MINUTOS = 60; // reler um pouco antes da última atualização guardada não custa nada (upsert)
 const VENDAS_FUSO = 'America/Sao_Paulo';
 
-function vendas_token(): string
+// Token do ML: vem do ml-tokens, que é quem renova. Fica em memória enquanto o processo roda.
+function vendas_tokens_url(): string
 {
-    $arquivo = getenv('ML_TOKENS_PATH') ?: '/ml-jrf/tokens.json';
-    $dados = json_decode((string) @file_get_contents($arquivo), true);
-    if (empty($dados['token'])) {
-        throw new RuntimeException('Não foi possível ler o token do ML em ' . $arquivo);
+    return rtrim(getenv('ML_TOKENS_URL') ?: 'http://192.168.15.11:52004', '/');
+}
+
+function vendas_token_nome(): string
+{
+    return getenv('ML_TOKEN_NOME') ?: 'jrf-dev';
+}
+
+function vendas_token(bool $novo = false): string
+{
+    static $atual = null;
+    if ($novo || !$atual || ($atual['expira_em'] ?? 0) - 60 < time()) {
+        [$codigo, $corpo] = vendas_http(vendas_tokens_url() . '/token/' . vendas_token_nome());
+        $dados = json_decode((string) $corpo, true);
+        if ($codigo === 503) {
+            throw new RuntimeException('Token do ML recusado. Reautorize com: docker exec -it ml-tokens python -m scripts.autorizar ' . vendas_token_nome());
+        }
+        if ($codigo !== 200 || empty($dados['token'])) {
+            throw new RuntimeException('Não foi possível pegar o token do ML no ml-tokens (HTTP ' . $codigo . ')');
+        }
+        $atual = $dados;
     }
-    return $dados['token'];
+    return $atual['token'];
 }
 
 function vendas_http(string $url, array $cabecalhos = []): array
@@ -39,15 +56,21 @@ function vendas_http(string $url, array $cabecalhos = []): array
     return [$codigo, $corpo === false ? $erro : $corpo];
 }
 
-// O ml-jrf é quem renova o token. Em 401 pede para ele conferir e relê o tokens.json.
+// Em 401 pede para o ml-tokens conferir (e renovar) o token e busca o token de novo.
 function vendas_ping_token(): void
 {
-    [$codigo, $corpo] = vendas_http(VENDAS_PING);
+    $ch = curl_init(vendas_tokens_url() . '/token/' . vendas_token_nome() . '/ping');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => '',
+        CURLOPT_TIMEOUT => 60, CURLOPT_CONNECTTIMEOUT => 10]);
+    curl_exec($ch);
+    $codigo = curl_errno($ch) ? 0 : curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
     if ($codigo === 200) {
+        vendas_token(true);
         return;
     }
     if ($codigo === 503) {
-        throw new RuntimeException('Token do ML recusado. Reautorize com: docker exec ml-jrf python -m scripts.authorize');
+        throw new RuntimeException('Token do ML recusado. Reautorize com: docker exec -it ml-tokens python -m scripts.autorizar ' . vendas_token_nome());
     }
     throw new RuntimeException('Sem resposta do ML para validar o token. Tente de novo mais tarde.');
 }

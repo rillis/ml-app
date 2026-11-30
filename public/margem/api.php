@@ -69,8 +69,6 @@ $rotas = [
     'tabelas'         => ['GET', '/api/tabelas'],
     'trocar_tabela'   => ['POST', '/api/tabelas/', 'arquivo'],
     'envio'           => ['POST', '/api/envio', 'arquivo'],
-    'acesso_url'      => ['POST', '/api/acesso/url'],
-    'acesso_concluir' => ['POST', '/api/acesso/concluir'],
 ];
 $rota = $rotas[$r] ?? null;
 if (!$rota) {

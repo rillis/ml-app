@@ -1,7 +1,7 @@
 <?php
 // Blocos da Dash que consultam o Mercado Livre: perguntas sem resposta, reclamações abertas
 // e o resumo da aba Etiquetas. O resultado fica em cache no volume para várias abas abertas
-// não multiplicarem as chamadas. Token: o do ml-jrf (vendas_get faz o ping em 401).
+// não multiplicarem as chamadas. Token: o do ml-tokens (vendas_get faz o ping em 401).
 require_once __DIR__ . '/../vendas/sync.php';
 
 date_default_timezone_set('America/Sao_Paulo');
