@@ -1,4 +1,4 @@
-"""Ambiente dos testes: pasta de dados temporária e nada de rede (ml-tokens, Discord ou PHP de verdade)."""
+"""Ambiente dos testes: pasta de dados temporária e nada de rede (ml-tokens ou Discord de verdade)."""
 import os
 import tempfile
 from pathlib import Path
@@ -8,8 +8,7 @@ _DADOS = Path(tempfile.mkdtemp(prefix='ml-app-testes-'))
 os.environ['DADOS'] = str(_DADOS)
 os.environ['FERRAMENTAS_DADOS'] = str(_DADOS / 'ferramentas')
 os.environ['HEARTBEAT_FILE'] = str(_DADOS / 'heartbeat')
-os.environ['PHP_URL'] = 'http://127.0.0.1:9'
-os.environ['PAINEL_URL'] = 'https://painel.example'  # porta fechada; o teste do repasse sobe um PHP falso
+os.environ['PAINEL_URL'] = 'https://painel.example'
 for chave in ('ML_TOKENS_URL', 'ML_TOKEN_NOME', 'ETIQUETAS_DISCORD_WEBHOOK', 'BOLETOS_DISCORD_WEBHOOK'):
     os.environ[chave] = ''
 

@@ -643,7 +643,7 @@
         return `<button onclick="alterarStatus(${b.id}, '${campo}', ${ativo ? 1 : 0})" aria-pressed="${ativo}" class="${cor} ${tamanho} font-bold transition-colors">${ativo ? '✓ ' : ''}${rotulo}</button>`;
     }
 
-    // "venceu há 2d", "hoje", "amanhã", "em 5d" (igual a boletoPrazo() no PHP)
+    // "venceu há 2d", "hoje", "amanhã", "em 5d" (igual a prazo_texto() em app/boletos/regras.py)
     function textoPrazo(dias) {
         if (dias < 0) return `venceu há ${Math.abs(dias)}d`;
         if (dias === 0) return 'hoje';
@@ -703,7 +703,7 @@
             }
             const selo = seloPrazo(b);
 
-            // Destaque pelo nível de alerta (src/boletos/nivel.php); pago fica apagado
+            // Destaque pelo nível de alerta (app/boletos/regras.py); pago fica apagado
             const n = NIVEIS[b.nivel] || NIVEIS.ok;
             const destaque = pago
                 ? 'opacity-40 grayscale'

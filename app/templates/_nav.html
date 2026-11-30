@@ -1,4 +1,4 @@
-{# Barra do topo. Mesma marcação do php/src/nav.php (as abas ainda em PHP): mudou aqui, mude lá também. #}
+{# Barra do topo, montada a partir do app/menu.json. #}
 {%- set atual = pagina or request.path -%}
 {%- macro classe(ativo) -%}
 shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-sm font-semibold transition-colors {{ 'bg-blue-600 text-white' if ativo else 'text-gray-300 hover:bg-gray-700 hover:text-white' }}

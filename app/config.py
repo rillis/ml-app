@@ -8,15 +8,11 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 DADOS = Path(os.getenv('DADOS') or RAIZ / 'data')
 MENU = Path(__file__).resolve().parent / 'menu.json'
-USUARIO = 'rillis'  # painel de um usuário só (o PHP grava o mesmo nome na sessão)
-
-# Apache/PHP interno com as abas que ainda não foram para o Flask
-PHP_URL = (os.getenv('PHP_URL') or 'http://php').rstrip('/')  # serviço "php" do docker-compose
-PHP_TIMEOUT = int(os.getenv('PHP_TIMEOUT') or 600)  # o Atualizar da Projeção pode demorar
+USUARIO = 'rillis'  # painel de um usuário só: o nome vai nos registros de quem alterou
 
 HEARTBEAT = os.getenv('HEARTBEAT_FILE') or '/tmp/ml-app-worker.heartbeat'
 
-# Banco (as mesmas variáveis do PHP)
+# Banco MySQL
 DB_HOST = os.getenv('DB_HOST', '')
 DB_PORT = int(os.getenv('DB_PORT') or 3306)
 DB_USER = os.getenv('DB_USER', '')

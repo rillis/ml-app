@@ -6,39 +6,36 @@ Fica de fora: o webhook do ML (projeto ml-jrf) e os tokens (projeto ml-tokens). 
 
 ## Arquitetura
 
-O painel está migrando do PHP para o Flask, uma aba por vez. Enquanto isso, são dois containers no mesmo `docker-compose.yml`:
+Um container só (`ml-app`), em Python 3.11:
 
-| Container | O que roda | Rede |
-|---|---|---|
-| `ml-app` | Flask (gunicorn) e o worker, em Python 3.11 | porta do painel publicada |
-| `ml-app-php` | Apache + PHP 8.2, já sem nenhuma aba (sai na última etapa da migração) | só a rede interna do compose |
+- **Site:** Flask com gunicorn. Cada aba é um blueprint em `app/<aba>/`, com as rotas da página e da API.
+- **Worker:** processo à parte no mesmo container. Cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (boletos, cópia das vendas e Férias). Se o site ou o worker cair, o container sai e o Docker reinicia.
+- **Barra do topo:** vem do `app/menu.json`, desenhada por `app/templates/_nav.html`.
+- **Arquivos estáticos:** `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas) é servido em `/assets/`. Boletos e Contas têm os seus em `app/<aba>/static/`, servidos em `/<aba>/`.
+- **Banco:** MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`).
+- **Mercado Livre:** um cliente só (`app/ml.py`), com o token do ml-tokens, o ping em 401 e as novas tentativas em 429/5xx. O envio ao Discord também é um só (`app/discord.py`).
 
-- O Flask atende todas as requisições. Todas as abas são dele. O que ele não conhece ainda vai para o PHP (`PHP_URL`, padrão: o serviço `php` do compose) sem mexer em nada: método, cabeçalhos, cookies, corpo e resposta.
-- O worker roda no mesmo container do site. Ele cuida dos lotes de etiquetas, do alerta de etiquetas pendentes, da limpeza do histórico e do agendador (aviso dos boletos às 08:00 e 14:00). Se o site ou o worker cair, o container sai e o Docker reinicia.
-- A barra do topo vem do `app/menu.json`, que vale para as duas partes: `app/templates/_nav.html` (Flask) e `php/src/nav.php` (PHP).
-- `app/static/` (Tailwind, `ui.js`, favicon e os scripts das abas em Flask) é servido pelo Flask em `/assets/` e também é montado no PHP.
-- Banco: MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`), igual para o PHP e o Python.
-- Mercado Livre: um cliente só (`app/ml.py`) para todo o Python, com o token do ml-tokens, o ping em 401 e as novas tentativas em 429/5xx. O envio ao Discord também é um só (`app/discord.py`).
+Até 2026-11-30 o painel era em PHP. As APIs mantiveram o formato das respostas do PHP, para as telas mudarem o mínimo.
 
 ## Abas
 
 A barra do topo fica assim: **Dash**, **Projeção**, **Margem** e **Mudança**, mais os menus **ML** (Férias, Clonar, Boletos, Etiquetas, Full e Estoque) e **Pessoal** (Contas).
 
-| Caminho | Onde roda | O que faz | Banco |
-|---|---|---|---|
-| `/dash/` | Flask | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
-| `/projecao/` | Flask | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
-| `/margem/` | Flask | Custo, margem e preço sugerido de cada anúncio, e o Simulador. A engrenagem ⚙️ abre as tabelas de preço e apelidos e o limite de requisições por segundo | — |
-| `/mudanca/` | Flask | Mudança em massa por planilha: baixar, editar, comparar e aplicar no ML | — |
-| `/clonar/` | Flask | Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto, pela margem alvo | — |
-| `/etiquetas/` | Flask | Vendas aguardando NF ou prontas para imprimir. Processa em lote: NF-e, DANFEs, etiquetas e mensagem para o fornecedor | `ml_estoque` (só leitura) |
-| `/full/` | Flask | Estoque dos anúncios no Full e sugestão de envio | `ml_vendas`, `ml_estoque` |
-| `/ferias/` | Flask | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
-| `/boletos/` | Flask | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável e insights (`/boletos/insights/`) | `ml_boletos` |
-| `/estoque/` | Flask | Estoque local por SKU, com histórico. As sugestões do campo SKU vêm de `app/estoque/skus.csv`. As Etiquetas dão baixa pela mesma API | `ml_estoque` |
-| `/contas/` | Flask | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
-| `/home/resumo.php` | Flask | JSON para os cards da homepage do servidor: boletos por nível, mês das contas salvo e vendas de hoje e do mês | `ml_boletos`, `contas_pessoais`, `ml_vendas` |
-| `/saude` | Flask | Saúde do site, do worker e do PHP (usada pela home e pelo healthcheck) | — |
+| Caminho | O que faz | Banco |
+|---|---|---|
+| `/dash/` | Painel ao vivo: vendas do dia, etiquetas pendentes, perguntas, reclamações, eventos do webhook, boletos dos próximos 15 dias, saúde do ml-jrf e os tokens do ml-tokens | `ml_jrf`, `ml_boletos` |
+| `/projecao/` | Vendas copiadas para o banco: comparativos, faturamento por mês, projeção do mês, Premium × Clássico, cancelamentos, tabela por SKU e anúncios que não existem mais. `/vendas/` redireciona para cá | `ml_vendas` |
+| `/margem/` | Custo, margem e preço sugerido de cada anúncio, e o Simulador. A engrenagem ⚙️ abre as tabelas de preço e apelidos e o limite de requisições por segundo | — |
+| `/mudanca/` | Mudança em massa por planilha: baixar, editar, comparar e aplicar no ML | — |
+| `/clonar/` | Cria a opção de venda que falta (Clássico ↔ Premium) no mesmo produto, pela margem alvo | — |
+| `/etiquetas/` | Vendas aguardando NF ou prontas para imprimir. Processa em lote: NF-e, DANFEs, etiquetas e mensagem para o fornecedor | `ml_estoque` (só leitura) |
+| `/full/` | Estoque dos anúncios no Full e sugestão de envio | `ml_vendas`, `ml_estoque` |
+| `/ferias/` | Modo férias sem pausar anúncios: prazo de disponibilidade com contagem regressiva | `ml_vendas` |
+| `/boletos/` | Cadastro de boletos (com leitura de PDF), vencimento ajustado a feriados, QR code da linha digitável e insights (`/boletos/insights/`) | `ml_boletos` |
+| `/estoque/` | Estoque local por SKU, com histórico. As sugestões do campo SKU vêm de `app/estoque/skus.csv`. As Etiquetas dão baixa pela mesma API | `ml_estoque` |
+| `/contas/` | Contas pessoais mensais, faturas de cartão em PDF, parcelas e assinaturas | `contas_pessoais` |
+| `/home/resumo.php` | JSON para os cards da homepage do servidor: boletos por nível, mês das contas salvo e vendas de hoje e do mês | `ml_boletos`, `contas_pessoais`, `ml_vendas` |
+| `/saude` | Saúde do site e do worker (usada pela homepage e pelo healthcheck) | — |
 
 Endereços antigos da Margem (`/margem/#clonar` e `/margem/#mudanca`) levam para as abas novas.
 
@@ -270,7 +267,7 @@ Não há mais agendamentos do ml-app no cron do host: tudo roda no worker.
 
 ```
 app/                  Flask e worker (Python)
-├── web.py            site: abas em Flask, repasse ao PHP, /saude
+├── web.py            site: registra as abas, arquivos estáticos e /saude
 ├── worker.py         lotes e alerta das etiquetas, agendador
 ├── config.py         configuração geral
 ├── contas/           aba Contas (pessoal): mês, faturas, parcelas, assinaturas, cadastro e insights
@@ -278,7 +275,7 @@ app/                  Flask e worker (Python)
 ├── db.py             conexão com o MySQL
 ├── ml.py             cliente da API do Mercado Livre (token do ml-tokens)
 ├── discord.py        envio ao Discord por webhook
-├── menu.json         barra do topo (Flask e PHP)
+├── menu.json         barra do topo
 ├── boletos/          aba Boletos, resumo da home, regras dos níveis e aviso no Discord
 ├── estoque/          aba Estoque
 ├── etiquetas/        aba Etiquetas: rotas, lote, PDFs, mensagem, alerta
@@ -287,15 +284,11 @@ app/                  Flask e worker (Python)
 ├── full/             aba Full
 ├── projecao/         aba Projeção
 ├── vendas/           cópia do ML no ml_vendas: pedidos, estoque Full e extintos (sem tela)
-├── templates/        páginas em Flask (base.html e _nav.html)
-└── static/           Tailwind, ui.js, favicon e js/ das abas em Flask
-php/                  abas em PHP (Apache)
-├── public/           raiz do site do Apache
-└── src/              código incluído pelo PHP
-scripts/paridade.py   compara as respostas do PHP e do Flask durante a migração
+├── templates/        páginas (base.html e _nav.html)
+└── static/           Tailwind, ui.js, favicon e js/ das abas
 sql/                  esquemas e migrações do banco
 tests/                testes (pytest)
-data/                 dados do app, fora do Git: etiquetas/, ferramentas/ e agendador.json
+data/                 dados do app, fora do Git: etiquetas/, ferramentas/, agendador.json, dash-ml.json e ferias.log
 ```
 
 ## Configuração
@@ -307,7 +300,7 @@ mkdir -p data
 
 O `.env.example` traz todas as variáveis, com comentários. As principais:
 
-- **Banco:** `DB_HOST`, `DB_PORT`, `DB_USER` e `DB_PASS` (PHP e Python). `ESTOQUE_DB` e `DB_SSL_CA` para o estoque de devoluções das Etiquetas.
+- **Banco:** `DB_HOST`, `DB_PORT`, `DB_USER` e `DB_PASS`. `ESTOQUE_DB` e `DB_SSL_CA` para o estoque de devoluções das Etiquetas.
 - **Token do ML:** `ML_TOKENS_URL` e `ML_TOKEN_NOME`. `JRF_HEALTH_URL` é a saúde do ml-jrf, mostrada na Dash.
 - **Painel:** `PAINEL_URL` é o endereço público, usado nos links das mensagens do Discord (vazio = sem link).
 - **Discord:** `FERIAS_*`, `ETIQUETAS_DISCORD_*` e `BOLETOS_*`. Vazio = sem aviso.
@@ -322,10 +315,15 @@ O `group_add` do serviço `app` no `docker-compose.yml` precisa ser o grupo dono
 docker compose up -d --build
 ```
 
-- **Flask** (tudo em `app/`, inclusive templates, scripts e o `menu.json`): vai dentro da imagem. Depois de mudar, rode `docker compose up -d --build app`. Só `data/` é montada.
-- **PHP** (`php/public` e `php/src`): montado no container do PHP, então as mudanças entram no ar na hora. O `app/static` e o `app/menu.json` também são montados nele, mas o Flask, que está na frente, só pega a mudança depois do rebuild.
-- As sessões do PHP ficam no volume `dados` e sobrevivem à recriação do container.
-- `GET /saude` responde 200 com o site, o worker e o PHP no ar. A homepage do servidor usa esse endereço.
+- O código (tudo em `app/`, inclusive templates, scripts e o `menu.json`) vai dentro da imagem. Depois de mudar, rode `docker compose up -d --build`. Só `data/` é montada.
+- `GET /saude` responde 200 com o site e o worker no ar. A homepage do servidor usa esse endereço.
+
+Para testar uma mudança sem trocar a de produção, suba um container temporário com a imagem nova:
+
+```bash
+docker compose build
+docker compose run --rm -p <porta livre>:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
+```
 
 ## Testes
 
@@ -334,21 +332,4 @@ docker run --rm -u 1000 -e HOME=/tmp -v "$PWD":/src -w /src ml-app:latest \
   sh -c "pip install -q --user -r requirements-dev.txt && python -m pytest"
 ```
 
-Os testes usam uma pasta de dados temporária, não chamam o ML nem o Discord e sobem um PHP falso para testar o repasse. Para conferir as telas, use o Playwright em `~/docker/ferramentas/navegador/`, pela porta local do painel.
-
-## Migração do PHP para o Flask
-
-Uma aba por vez, mantendo o formato das respostas da API, para que a tela mude o mínimo. Antes de trocar uma aba, o `scripts/paridade.py` compara as leituras do PHP e do Flask (o PHP só existe na rede interna, então o script roda dentro do container):
-
-```bash
-docker exec -i ml-app python - <aba> < scripts/paridade.py
-```
-
-Para testar uma aba nova sem trocar a de produção, suba um container temporário com a imagem nova:
-
-```bash
-docker compose build app
-docker compose run --rm --no-deps -p <porta livre>:8000 app gunicorn -c gunicorn.conf.py 'app.web:create_app()'
-```
-
-Todas as abas já estão no Flask. Falta só tirar o container do PHP e juntar tudo num container.
+Os testes usam uma pasta de dados temporária e não chamam o ML nem o Discord. Para conferir as telas, use o Playwright em `~/docker/ferramentas/navegador/`, pela porta local do painel.

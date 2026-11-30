@@ -1,4 +1,4 @@
-"""Banco MySQL das abas em Flask (o mesmo do PHP: DB_HOST, DB_PORT, DB_USER e DB_PASS).
+"""Banco MySQL do ml-app (DB_HOST, DB_PORT, DB_USER e DB_PASS).
 
     with conectar('ml_estoque') as con:          # fecha no fim
         linhas = consultar(con, 'SELECT ...', [args])

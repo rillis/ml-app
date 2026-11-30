@@ -1,6 +1,3 @@
-# Durante a migração para o Flask são dois containers:
-# - app (ml-app): Flask na porta do painel + worker. Atende as abas já migradas e repassa o resto ao PHP.
-# - php (ml-app-php): Apache/PHP interno, sem porta exposta, com as abas que ainda não foram migradas (só Contas).
 services:
   app:
     build: .
@@ -16,26 +13,4 @@ services:
     volumes:
       - ./data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
-    depends_on:
-      - php
     restart: unless-stopped
-
-  php:
-    build:
-      context: php
-      args:
-        DOCKER_GID: "988" # grupo docker do servidor: getent group docker
-    image: ml-app-php:latest
-    container_name: ml-app-php
-    env_file:
-      - .env
-    volumes:
-      - ./php/public:/var/www/html/public:ro
-      - ./php/src:/var/www/html/src:ro
-      - ./app/static:/var/www/html/public/assets:ro
-      - ./app/menu.json:/var/www/html/menu.json:ro
-      - dados:/var/lib/ml-app
-    restart: unless-stopped
-
-volumes:
-  dados:

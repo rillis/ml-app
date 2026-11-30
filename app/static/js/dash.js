@@ -466,7 +466,7 @@ async function modalFila(aviso = '') {
         const d = await api('fila');
         const r = d.resumo;
         const atencao = el('div', { class: 'overflow-x-auto' });
-        atencao.innerHTML = d.atencao; // HTML escapado em src/dash/fila.php
+        atencao.innerHTML = d.atencao; // HTML escapado em app/dash/sistema.py
         const recentes = el('div', { class: 'overflow-x-auto' });
         recentes.innerHTML = d.recentes;
         atencao.addEventListener('click', (ev) => {
@@ -515,7 +515,7 @@ async function modalLogs() {
     const caixa = el('div', { class: 'bg-gray-900 rounded-lg p-3 h-[65vh] overflow-y-auto rolagem' }, pre);
     const carregar = async () => {
         try {
-            pre.innerHTML = (await api('logs')).logs; // escapado em src/dash/logs.php
+            pre.innerHTML = (await api('logs')).logs; // escapado em app/dash/sistema.py
         } catch (e) {
             pre.textContent = 'Falha ao carregar os logs: ' + e.message;
         }
