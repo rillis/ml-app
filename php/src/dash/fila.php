@@ -4,7 +4,7 @@
 require_once __DIR__ . '/banco.php';
 date_default_timezone_set('America/Sao_Paulo');
 
-const FILA_HEALTH_URL = 'http://192.168.15.11:52003/health';
+define('FILA_HEALTH_URL', getenv('JRF_HEALTH_URL') ?: '');
 
 const FILA_TIPOS = [
     'orders_v2' => 'Venda',

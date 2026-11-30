@@ -16,6 +16,7 @@ from app import config
 from app.boletos import rotas as boletos
 from app.estoque import rotas as estoque
 from app.etiquetas import rotas as etiquetas
+from app.full import rotas as full
 from app.projecao import rotas as projecao
 from app.ferramentas import rotas as ferramentas
 
@@ -65,6 +66,7 @@ def create_app():
     app.register_blueprint(boletos.criar_blueprint())
     app.register_blueprint(boletos.criar_blueprint_home())
     app.register_blueprint(projecao.criar_blueprint())
+    app.register_blueprint(full.criar_blueprint())
 
     @app.context_processor
     def _contexto():

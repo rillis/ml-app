@@ -17,7 +17,7 @@ const VENDAS_FUSO = 'America/Sao_Paulo';
 // Token do ML: vem do ml-tokens, que é quem renova. Fica em memória enquanto o processo roda.
 function vendas_tokens_url(): string
 {
-    return rtrim(getenv('ML_TOKENS_URL') ?: 'http://192.168.15.11:52004', '/');
+    return rtrim(getenv('ML_TOKENS_URL') ?: '', '/');
 }
 
 function vendas_token_nome(): string

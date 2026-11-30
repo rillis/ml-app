@@ -19,7 +19,7 @@ def gravar_env(chave, valor):
 
 
 def ler_pct(env=None, chave='MARGEM_LUCRO', padrao='0'):
-    return float((env or ler_env()).get(chave, padrao).replace(',', '.'))
+    return float(((env or ler_env()).get(chave) or padrao).replace(',', '.'))
 
 
 # A margem alvo é a soma de três partes, todas sobre o preço de venda

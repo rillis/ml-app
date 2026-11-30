@@ -20,7 +20,7 @@ class FeriasInterrompida extends RuntimeException
 {
 }
 
-const FERIAS_LINK = 'https://dash.rillis.com.br/ferias/';
+define('FERIAS_LINK', rtrim(getenv('PAINEL_URL') ?: '', '/') . '/ferias/');
 
 function ferias_agora(): string
 {

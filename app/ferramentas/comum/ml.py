@@ -30,7 +30,7 @@ def load_env():
 
 
 ENV = load_env()
-MAX_RPS = float(ENV.get('ML_MAX_RPS', '2'))
+MAX_RPS = float(ENV.get('ML_MAX_RPS') or '2')
 
 log = logging.getLogger('margem.ml')  # filho do log da coleta: os avisos vão para o margem.log
 

@@ -48,7 +48,8 @@ ALERTA_LEMBRETE_MIN = _env('ETIQUETAS_ALERTA_LEMBRETE_MIN', 120, int)
 DISCORD_WEBHOOK_URL = _env('ETIQUETAS_DISCORD_WEBHOOK', '')
 DISCORD_ROLE_ID = _env('ETIQUETAS_DISCORD_CARGO', '')
 DISCORD_COR = 0x0043ff
-SITE_URL = (_env('PAINEL_URL', 'https://dash.rillis.com.br') or '').rstrip('/') + '/etiquetas/'
+_PAINEL = (_env('PAINEL_URL', '') or '').rstrip('/')
+SITE_URL = _PAINEL + '/etiquetas/' if _PAINEL else ''  # link do painel nas mensagens (vazio = sem link)
 
 # Estoque de devoluções (MySQL, só leitura)
 DB_HOST = _env('DB_HOST', '')

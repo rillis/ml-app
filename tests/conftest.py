@@ -8,7 +8,8 @@ _DADOS = Path(tempfile.mkdtemp(prefix='ml-app-testes-'))
 os.environ['DADOS'] = str(_DADOS)
 os.environ['FERRAMENTAS_DADOS'] = str(_DADOS / 'ferramentas')
 os.environ['HEARTBEAT_FILE'] = str(_DADOS / 'heartbeat')
-os.environ['PHP_URL'] = 'http://127.0.0.1:9'  # porta fechada; o teste do repasse sobe um PHP falso
+os.environ['PHP_URL'] = 'http://127.0.0.1:9'
+os.environ['PAINEL_URL'] = 'https://painel.example'  # porta fechada; o teste do repasse sobe um PHP falso
 for chave in ('ML_TOKENS_URL', 'ML_TOKEN_NOME', 'ETIQUETAS_DISCORD_WEBHOOK', 'BOLETOS_DISCORD_WEBHOOK'):
     os.environ[chave] = ''
 

@@ -80,15 +80,15 @@ def php_falso(monkeypatch):
 
 
 def test_repasse_ao_php(cliente, php_falso):
-    cliente.set_cookie('PHPSESSID', 'xyz', domain='dash.rillis.com.br')
+    cliente.set_cookie('PHPSESSID', 'xyz', domain='painel.example')
     r = cliente.post('/projecao/api.php?action=atualizar&x=1', data='{"a":1}', content_type='application/json',
-                     headers={'Host': 'dash.rillis.com.br'})
+                     headers={'Host': 'painel.example'})
     assert r.status_code == 200
     eco = r.get_json()
     assert eco['metodo'] == 'POST'
     assert eco['caminho'] == '/projecao/api.php?action=atualizar&x=1'
     assert eco['corpo'] == '{"a":1}'
-    assert eco['host'] == 'dash.rillis.com.br'
+    assert eco['host'] == 'painel.example'
     assert 'PHPSESSID=xyz' in eco['cookie']
     assert r.headers.getlist('Set-Cookie') == ['a=1; Path=/', 'b=2; Path=/']
     assert eco['encoding'] == 'identity'  # quem não pediu compressão não recebe gzip

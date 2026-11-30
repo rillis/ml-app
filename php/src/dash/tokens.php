@@ -2,7 +2,7 @@
 // Tokens do ML guardados no ml-tokens (sem os valores): conta, app, validade e se foram recusados.
 function dash_tokens(): array
 {
-    $url = rtrim(getenv('ML_TOKENS_URL') ?: 'http://192.168.15.11:52004', '/') . '/status';
+    $url = rtrim(getenv('ML_TOKENS_URL') ?: '', '/') . '/status';
     $ctx = stream_context_create(['http' => ['timeout' => 2, 'ignore_errors' => true]]);
     $corpo = @file_get_contents($url, false, $ctx);
     $js = $corpo === false ? null : json_decode($corpo, true);

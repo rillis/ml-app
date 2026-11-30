@@ -1,19 +1,6 @@
-<?php
-require __DIR__ . '/../../src/auth.php';
-$classeCampo = 'bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500';
-$classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
-?>
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Full</title>
-    <script src="/assets/tailwind.js"></script>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8 font-sans selection:bg-blue-500 selection:text-white">
-    <?php require __DIR__ . '/../../src/nav.php'; ?>
+{% extends 'base.html' %}
+{% block titulo %}Full{% endblock %}
+{% block conteudo %}
     <div class="max-w-5xl mx-auto">
 
         <header class="mb-6 flex flex-wrap justify-between items-end gap-4 border-b border-gray-700 pb-4">
@@ -32,20 +19,20 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
 
         <div class="grid grid-cols-3 sm:flex sm:flex-wrap items-end gap-3 mb-2">
             <label class="text-sm text-gray-400 flex flex-col gap-1" title="De quantos em quantos dias você quer criar um envio">Ciclo (dias)
-                <input id="ciclo" type="number" min="1" max="90" inputmode="numeric" class="<?= $classeCampo ?> w-full sm:w-32" oninput="aoMudarParametro()">
+                <input id="ciclo" type="number" min="1" max="90" inputmode="numeric" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full sm:w-32" oninput="aoMudarParametro()">
             </label>
             <label class="text-sm text-gray-400 flex flex-col gap-1" title="Da criação do envio até o estoque ficar disponível no Full">Prazo (dias)
-                <input id="prazo" type="number" min="0" max="60" inputmode="numeric" class="<?= $classeCampo ?> w-full sm:w-32" oninput="aoMudarParametro()">
+                <input id="prazo" type="number" min="0" max="60" inputmode="numeric" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full sm:w-32" oninput="aoMudarParametro()">
             </label>
             <label class="text-sm text-gray-400 flex flex-col gap-1" title="Folga extra para venda acima da média ou atraso no envio">Segurança (dias)
-                <input id="seguranca" type="number" min="0" max="60" inputmode="numeric" class="<?= $classeCampo ?> w-full sm:w-32" oninput="aoMudarParametro()">
+                <input id="seguranca" type="number" min="0" max="60" inputmode="numeric" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full sm:w-32" oninput="aoMudarParametro()">
             </label>
         </div>
         <p class="text-xs text-gray-500 mb-6">Uma linha por anúncio: o que vai para o Full fica preso ao anúncio. Venda por dia = a maior média entre os últimos 30 e 60 dias completos, só das vendas pelo Full daquele anúncio. Cada envio cobre prazo + ciclo + segurança. Anúncios que o ML junta no mesmo estoque são calculados juntos. Unidades já enviadas que o ML ainda não recebeu não aparecem no estoque.</p>
 
         <div id="resumo" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6"></div>
 
-        <section class="<?= $classeCartao ?>">
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">Sugestão por anúncio</h2>
                 <div class="flex flex-wrap items-center gap-3">
@@ -74,7 +61,6 @@ $classeCartao = 'bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6';
         </section>
     </div>
 
-<script src="/assets/ui.js?v=<?= filemtime(__DIR__ . '/../assets/ui.js') ?>"></script>
 <script>
 const PADRAO = { ciclo: 14, prazo: 3, seguranca: 7 };
 const CHAVE_PARAMETROS = 'full-parametros';
@@ -275,7 +261,7 @@ function mostrarSincronizacao() {
 }
 
 async function carregar() {
-    const r = await fetch('api.php?action=dados');
+    const r = await fetch('/full/api/dados');
     dados = await r.json();
     mostrarSincronizacao();
     renderizar();
@@ -303,5 +289,4 @@ async function atualizar() {
 lerParametros();
 carregar();
 </script>
-</body>
-</html>
+{% endblock %}

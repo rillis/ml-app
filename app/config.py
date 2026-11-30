@@ -22,7 +22,7 @@ DB_PORT = int(os.getenv('DB_PORT') or 3306)
 DB_USER = os.getenv('DB_USER', '')
 DB_PASS = os.getenv('DB_PASS', '')
 
-PAINEL_URL = (os.getenv('PAINEL_URL') or 'https://dash.rillis.com.br').rstrip('/')
+PAINEL_URL = (os.getenv('PAINEL_URL') or '').rstrip('/')  # vazio = mensagens do Discord sem link
 
 # Agendador do worker: desligado no ambiente de teste para não mandar nada ao Discord
 AGENDADOR_ATIVO = (os.getenv('AGENDADOR_ATIVO') or '1') == '1'

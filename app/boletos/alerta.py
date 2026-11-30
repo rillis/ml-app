@@ -166,11 +166,12 @@ def montar_payload(por_nivel, lembrete=False):
             "color": nivel["cor"],
         })
 
-    embeds.append({
-        "title": "🔗 Gerenciar boletos",
-        "description": LINK_BOLETOS,
-        "url": LINK_BOLETOS,
-    })
+    if config.PAINEL_URL:  # sem o endereço do painel, a mensagem vai sem o link
+        embeds.append({
+            "title": "🔗 Gerenciar boletos",
+            "description": LINK_BOLETOS,
+            "url": LINK_BOLETOS,
+        })
 
     # Menção em cascata: o pior nível do dia marca o cargo dele e os dos
     # níveis abaixo. Quem tem só @Urgente é avisado em dias de Urgente ou Crítico.

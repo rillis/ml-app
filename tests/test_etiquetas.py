@@ -29,5 +29,5 @@ def test_gerar_mensagem():
 
 def test_dados_e_link_do_painel(dados):
     assert config.DATA_DIR == dados / 'etiquetas'
-    assert config.SITE_URL == 'https://dash.rillis.com.br/etiquetas/'
+    assert config.SITE_URL == 'https://painel.example/etiquetas/'
     assert config.DB_NAME == 'ml_estoque'

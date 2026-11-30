@@ -153,7 +153,7 @@ def criar_blueprint():
             'coleta': _coleta_atual(),
             'coletas': [{'nome': Path(a).name, 'quando': _quando(a)} for a in coletas[:10]],
             'meta': margem_meta(env), 'partes': partes_meta(env),
-            'rps': float(env.get('ML_MAX_RPS', '2').replace(',', '.')),
+            'rps': float((env.get('ML_MAX_RPS') or '2').replace(',', '.')),
             'token': _token(),
         })
 
@@ -183,7 +183,7 @@ def criar_blueprint():
         elif tipo == 'teste':
             ids = re.sub(r'\s+', '', str(c.get('ids') or '')).upper()
             if not RE_IDS.match(ids) or len(ids.split(',')) > 20:
-                return _erro('Use até 20 códigos como MLB6926478482, separados por vírgula')
+                return _erro('Use até 20 códigos como MLB1234567890, separados por vírgula')
             opcoes = {'ids': ids}
         elif tipo == 'parcial':
             # códigos com ou sem MLB (MLB123, MLB-123 ou só 123), separados por vírgula, espaço ou linha;

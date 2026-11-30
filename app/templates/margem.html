@@ -56,7 +56,7 @@
                 <form id="formParcial" class="hidden mt-4 pt-4 border-t border-gray-700">
                     <label for="campoParcial" class="block text-sm text-gray-300 mb-1">Atualizar só estes anúncios</label>
                     <p class="text-xs text-gray-500 mb-2">Cole os códigos dos anúncios, com ou sem MLB (separados por vírgula, espaço ou um por linha). Só eles são buscados de novo no ML e trocados na última busca; os outros anúncios ficam como estão.</p>
-                    <textarea id="campoParcial" rows="3" placeholder="MLB6926478482, 6624766636" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full font-mono"></textarea>
+                    <textarea id="campoParcial" rows="3" placeholder="MLB1234567890, 1234567891" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full font-mono"></textarea>
                     <div class="flex flex-wrap items-center gap-2 mt-2">
                         <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job">🔄 Atualizar estes</button>
                         <button type="button" id="btnParcialCancelar" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Cancelar</button>
@@ -152,7 +152,7 @@
                         <h3 class="font-semibold text-gray-300 mb-2">Testar com alguns anúncios</h3>
                         <p class="text-xs text-gray-500 mb-2">Não mexe na busca completa. Gera uma planilha de teste separada.</p>
                         <div class="flex flex-wrap gap-2">
-                            <input id="campoIds" type="text" placeholder="MLB6926478482, MLB6624766636" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 flex-1 min-w-[14rem]">
+                            <input id="campoIds" type="text" placeholder="MLB1234567890, MLB1234567891" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 flex-1 min-w-[14rem]">
                             <button type="submit" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job">🧪 Testar</button>
                         </div>
                         <div id="resultadoTeste" class="mt-3"></div>
@@ -209,7 +209,7 @@
                 <p id="infoSimular" class="text-sm text-gray-400 mt-1 mb-4">Preço sugerido de um SKU com a taxa, o frete e o adc que você digitar, pelo custo da tabela de preços.</p>
                 <form id="formSimular" class="flex flex-wrap items-end gap-3">
                     <label class="text-sm text-gray-400 flex flex-col gap-1 flex-1 min-w-[14rem]">SKU
-                        <input id="simSku" type="text" autocomplete="off" spellcheck="false" placeholder="3xKA-250+KF-104" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono">
+                        <input id="simSku" type="text" autocomplete="off" spellcheck="false" placeholder="3xABC-001+ABC-002" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono">
                     </label>
                     <label class="text-sm text-gray-400 flex flex-col gap-1" title="Tarifa de venda do ML, em % do preço">Taxa ML (%)
                         <input id="simTaxa" type="text" inputmode="decimal" placeholder="16,5" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-24">
