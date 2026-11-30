@@ -133,9 +133,10 @@ function desenharKpis() {
         }
 
         const f = banco.fila;
-        const problema = !banco.saude.ok || f.falhas > 0;
-        farol('sistema', 'Sistema', banco.saude.ok ? (f.falhas ? `${f.falhas} falha${f.falhas > 1 ? 's' : ''}` : 'OK') : 'Problema',
-            banco.saude.ok ? `fila: ${f.pendentes} pend. · ${f.enviados_24h} env. 24h` : banco.saude.texto, problema ? 'perigo' : 'ok');
+        const problema = !banco.saude.ok || !banco.tokens.ok || f.falhas > 0;
+        farol('sistema', 'Sistema', !banco.saude.ok ? 'Problema' : !banco.tokens.ok ? 'Token'
+            : (f.falhas ? `${f.falhas} falha${f.falhas > 1 ? 's' : ''}` : 'OK'),
+            !banco.saude.ok ? banco.saude.texto : !banco.tokens.ok ? banco.tokens.texto : `fila: ${f.pendentes} pend. · ${f.enviados_24h} env. 24h`, problema ? 'perigo' : 'ok');
     }
     if (ml) {
         const p = ml.perguntas;
@@ -304,6 +305,16 @@ function desenharLateral() {
     const f = banco.fila;
     $('#filaResumo').textContent = `Fila: ${f.pendentes} pendente(s) · ${f.processando} processando · ${f.falhas} falha(s) · ${f.enviados_24h} enviados e ${f.pulados_24h} pulados em 24 h`;
     $('#btnFila').classList.toggle('!border-red-600', f.falhas > 0);
+
+    const tk = banco.tokens;
+    $('#tokens').replaceChildren(...(tk.tokens.length ? tk.tokens.map((t) => {
+        const h = Math.floor(t.vence_em_s / 3600), m = Math.floor((t.vence_em_s % 3600) / 60);
+        const validade = t.invalido || (t.vence_em_s > 0 ? `vale ${h}h${String(m).padStart(2, '0')}` : 'renova no próximo uso');
+        return el('li', { class: 'flex items-center gap-1.5 min-w-0', title: `${t.nome} · app ${t.app} · ${t.conta}` },
+            el('span', { class: t.invalido ? 'text-red-400' : 'text-emerald-400' }, '●'),
+            el('span', { class: 'text-gray-300' }, t.nome),
+            el('span', { class: 'truncate' }, `· ${t.conta} · ${validade}`));
+    }) : [el('li', { class: 'text-red-400' }, tk.texto)]));
 }
 
 /* ===== Modal ===== */

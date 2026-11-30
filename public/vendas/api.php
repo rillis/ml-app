@@ -17,7 +17,7 @@ if ($action === 'atualizar') {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         responder(['error' => 'Use POST'], 405);
     }
-    // O tokens.json do ml-jrf só é legível pelo dono; o www-data roda a cópia como root no próprio container.
+    // A cópia roda pela linha de comando no próprio container (pode demorar mais que a requisição).
     exec('docker exec ml-app php /var/www/html/src/vendas/sync.php 2>&1', $saida, $codigo);
     $texto = trim(implode("\n", $saida));
     $resultado = json_decode($texto, true);

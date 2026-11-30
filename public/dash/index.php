@@ -87,6 +87,7 @@ $classeTitulo = 'flex items-center justify-between gap-2 px-4 pt-3 pb-2 border-b
                 <div class="px-4 py-3 text-sm space-y-2">
                     <p id="saude" class="text-gray-300"></p>
                     <p id="filaResumo" class="text-xs text-gray-400"></p>
+                    <ul id="tokens" class="text-xs text-gray-400 space-y-0.5"></ul>
                     <div class="flex gap-2 pt-1">
                         <button type="button" id="btnFila" class="<?= $classeBotao ?> !py-1.5 !px-3 text-sm flex-1">🔔 Fila</button>
                         <button type="button" id="btnLogs" class="<?= $classeBotao ?> !py-1.5 !px-3 text-sm flex-1">📜 Logs</button>

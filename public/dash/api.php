@@ -1,6 +1,6 @@
 <?php
 // API da Dash. Rotas (?r=):
-//   banco       GET   indicadores, eventos, boletos, saúde e resumo da fila (a tela pede a cada 30 s)
+//   banco       GET   indicadores, eventos, boletos, saúde, tokens do ML e resumo da fila (a tela pede a cada 30 s)
 //   ml          GET   perguntas, reclamações e etiquetas (a cada 2 min, com cache; &forcar=1 ignora o cache)
 //   responder   POST  responde uma pergunta no ML {pergunta, texto}
 //   fila        GET   fila do webhook completa (modal)
@@ -11,6 +11,7 @@ require __DIR__ . '/../../src/auth.php';
 require __DIR__ . '/../../src/db.php';
 require __DIR__ . '/../../src/dash/banco.php';
 require __DIR__ . '/../../src/dash/fila.php';
+require __DIR__ . '/../../src/dash/tokens.php';
 session_write_close(); // as consultas ao ML demoram; não segura as outras abas
 
 header('Content-Type: application/json; charset=utf-8');
@@ -18,7 +19,7 @@ header('Cache-Control: no-store');
 
 const DASH_ESCRITA = ['responder', 'reprocessar', 'descartar'];
 
-// Blocos do ML rodam pela linha de comando como root (o Apache não lê o tokens.json do ml-jrf)
+// Blocos do ML rodam pela linha de comando no container (a consulta demora e tem cache próprio)
 function dash_ml_cli(array $args): array
 {
     $cmd = 'docker exec ml-app php /var/www/html/src/dash/ml.php '
@@ -54,6 +55,7 @@ try {
                 'eventos'  => dash_eventos($pdo),
                 'boletos'  => dash_boletos($pdo),
                 'saude'    => fila_saude(),
+                'tokens'   => dash_tokens(),
                 'fila'     => fila_resumo($pdo),
                 'sinal'    => dash_sinal($pdo),
                 'expediente' => dash_expediente($pdo),

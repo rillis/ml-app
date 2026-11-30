@@ -318,8 +318,7 @@ function dash_responder(int $pergunta, string $texto): array
     return $r;
 }
 
-// O tokens.json do ml-jrf é 0600, então o Apache não lê: a API chama este arquivo pela linha de
-// comando (como root, igual ao Atualizar de Vendas). Sempre responde um JSON.
+// A API chama este arquivo pela linha de comando (igual ao Atualizar de Vendas). Sempre responde um JSON.
 //   php ml.php dados [--forcar]
 //   php ml.php responder <id da pergunta> <texto>
 if (PHP_SAPI === 'cli' && realpath($_SERVER['argv'][0] ?? '') === __FILE__) {

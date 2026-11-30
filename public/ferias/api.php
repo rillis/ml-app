@@ -24,7 +24,7 @@ function hoje(): string
     return (new DateTime('now', new DateTimeZone(FUSO)))->format('Y-m-d');
 }
 
-// O tokens.json do ml-jrf só é legível pelo dono: a rodada roda como root no próprio container, em segundo plano
+// A rodada roda pela linha de comando no próprio container, em segundo plano
 function disparar_rodada(): void
 {
     exec('docker exec -d ml-app php /var/www/html/src/ferias/rodada.php --forcar 2>&1', $saida, $codigo);
