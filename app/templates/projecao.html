@@ -392,19 +392,30 @@ function renderizar() {
     document.getElementById('descricaoPeriodo').innerHTML =
         `${dataCurta(p.atual.de)} a ${dataCurta(p.atual.ate)} <span class="text-gray-500">· comparando com ${dataCurta(p.comparacao.de)} a ${dataCurta(p.comparacao.ate)}${p.uteis !== null ? ` (${p.uteis} dia${p.uteis === 1 ? '' : 's'} út${p.uteis === 1 ? 'il' : 'eis'} em cada)` : ''} · canceladas fora</span>`;
 
+    const vendasUnidades = r => `${inteiro(r.vendas)} <span class="text-gray-400">(${inteiro(r.unidades)})</span>`;
+    const hojeTexto = paraTexto(new Date());
+    const hoje = resumo({ de: hojeTexto, ate: hojeTexto });
+    const ontem = resumo({ de: somarDias(hojeTexto, -1), ate: somarDias(hojeTexto, -1) });
+    const vendasDia = (r, menor) => menor ? `${inteiro(r.vendas)} <span class="text-sm font-semibold text-gray-300">- ${moeda(r.faturamento)}</span>` : `${inteiro(r.vendas)} - ${moeda(r.faturamento)}`;
+    const fechamento = projecaoFechamento();
+    // [rótulo, valor, variação, linha de baixo (ou vazio)]
     const cartoes = [
-        ['Faturamento', moeda(atual.faturamento), variacao(atual.faturamento, comp.faturamento, temBase), moeda(comp.faturamento)],
-        ['Vendas', inteiro(atual.vendas), variacao(atual.vendas, comp.vendas, temBase), inteiro(comp.vendas)],
-        ['Unidades', inteiro(atual.unidades), variacao(atual.unidades, comp.unidades, temBase), inteiro(comp.unidades)],
-        ['Ticket médio', moeda(atual.ticket), variacao(atual.ticket, comp.ticket, temBase), moeda(comp.ticket)],
-        ['Média por dia', moeda(atual.mediaDia), variacao(atual.mediaDia, comp.mediaDia, temBase), moeda(comp.mediaDia)],
+        ['Faturamento', moeda(atual.faturamento), variacao(atual.faturamento, comp.faturamento, temBase), temBase ? `antes: ${moeda(comp.faturamento)}` : ''],
+        ['Vendas (unidades)', vendasUnidades(atual), variacao(atual.vendas, comp.vendas, temBase) + (temBase ? ` (${variacao(atual.unidades, comp.unidades, true)})` : ''), temBase ? `antes: ${vendasUnidades(comp)}` : ''],
+        ['Média por dia', moeda(atual.mediaDia), variacao(atual.mediaDia, comp.mediaDia, temBase), temBase ? `antes: ${moeda(comp.mediaDia)}` : ''],
+        ['Vendas hoje', vendasDia(hoje, true), `${variacao(hoje.vendas, ontem.vendas, true)} - ${variacao(hoje.faturamento, ontem.faturamento, true)}`, `ontem: ${vendasDia(ontem)}`],
+        fechamento
+            ? ['Proj. de fechamento', moeda(fechamento.hoje),
+                fechamento.ontem !== null ? variacao(fechamento.hoje, fechamento.ontem, true) : '<span class="text-gray-500">sem projeção de ontem</span>',
+                fechamento.ontem !== null ? `ontem: ${moeda(fechamento.ontem)}` : '']
+            : ['Proj. de fechamento', '—', '<span class="text-gray-500">sem base para projetar</span>', ''],
     ];
     document.getElementById('indicadores').innerHTML = cartoes.map(([rotulo, valor, detalhe, antes]) => `
         <div class="bg-gray-800 border border-gray-700 rounded-xl p-4 min-w-0">
             <div class="text-xs uppercase tracking-wide text-gray-400">${rotulo}</div>
             <div class="text-lg sm:text-xl font-bold tabular-nums mt-1 whitespace-nowrap">${valor}</div>
             <div class="text-xs mt-1 tabular-nums">${detalhe}</div>
-            ${temBase ? `<div class="text-xs text-gray-500 mt-0.5 tabular-nums">antes: ${antes}</div>` : ''}
+            ${antes ? `<div class="text-xs text-gray-500 mt-0.5 tabular-nums">${antes}</div>` : ''}
         </div>`).join('');
 
     renderizarMensal();
@@ -536,6 +547,32 @@ function projecaoM0() {
 
 // Parte do restante previsto que cabe nas logísticas marcadas
 const parteProjetada = proj => (logisticas.has(1) ? proj.mix : 0) + (logisticas.has(0) ? 1 - proj.mix : 0);
+
+// Fechamento previsto do mês atual nas logísticas marcadas: o de hoje (igual ao gráfico mensal)
+// e o que a projeção dava ontem de manhã (null no dia 1 ou sem base)
+function projecaoFechamento() {
+    const proj = projecaoM0();
+    if (!proj) return null;
+    const realMarcado = real => (logisticas.has(0) ? real[0] : 0) + (logisticas.has(1) ? real[1] : 0);
+    const hoje = realMarcado(proj.real) + proj.restante * parteProjetada(proj);
+
+    let ontem = null;
+    const diaOntem = somarDias(paraTexto(new Date()), -1);
+    if (diaOntem.slice(0, 7) === proj.mes) {
+        const porDia = faturamentoPorDia();
+        const valor = dia => { const v = porDia.get(dia); return v ? v[0] + v[1] : 0; };
+        const base = projetarMes(diaOntem, valor);
+        if (base) {
+            const real = [0, 0];
+            base.dias.slice(0, base.c).forEach(x => { const v = porDia.get(x); if (v) { real[0] += v[0]; real[1] += v[1]; } });
+            const feito = real[0] + real[1];
+            const mix = feito ? real[1] / feito : 0;
+            const parte = (logisticas.has(1) ? mix : 0) + (logisticas.has(0) ? 1 - mix : 0);
+            ontem = realMarcado(real) + Math.max(0, base.total - feito) * parte;
+        }
+    }
+    return { hoje, ontem };
+}
 
 function renderizarMensal() {
     const area = document.getElementById('graficoMensal');
