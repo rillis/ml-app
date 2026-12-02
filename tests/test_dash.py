@@ -74,6 +74,25 @@ def test_ordem_das_reclamacoes():
     assert r['lista'][0]['acoes'] == ['Devolver o dinheiro']
 
 
+def test_mediacao_so_com_mensagem_nao_precisa_de_acao():
+    class ML:
+        uid = 1
+
+        def get(self, caminho, params=None):
+            if caminho.startswith('/post-purchase/v1/claims/search'):
+                return {'data': [
+                    {'id': 1, 'stage': 'dispute', 'players': [{'user_id': 1, 'available_actions': [
+                        {'action': 'send_message_to_mediator', 'mandatory': False, 'due_date': None}]}]},
+                    {'id': 2, 'stage': 'dispute', 'players': [{'user_id': 1, 'available_actions': [
+                        {'action': 'send_message_to_mediator', 'mandatory': False, 'due_date': None},
+                        {'action': 'refund', 'mandatory': False, 'due_date': None}]}]},
+                ]}
+            raise AssertionError(caminho)
+    r = ml.reclamacoes(ML(), {}, {})
+    precisa = {c['id']: c['precisa'] for c in r['lista']}
+    assert precisa == {1: False, 2: True} and r['acao'] == 1
+
+
 def test_html_da_fila_escapa_e_linka():
     jobs = [{'id': 7, 'handler': 'orders_v2', 'dedup_key': '/orders/123', 'status': 'failed', 'attempts': 5,
              'next_attempt_at': None, 'updated_at': datetime(2026, 11, 30, 10, 0, 1), 'last_error': '<b>x</b>'}]

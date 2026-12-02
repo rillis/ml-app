@@ -80,9 +80,11 @@ def reclamacoes(ml, motivos, pedidos):
         for p in c.get('players') or []:
             if str(p.get('user_id') or '') == vendedor:
                 eu = p
-        acoes, prazo, obrigatoria = [], None, False
+        acoes, acoes_reais, prazo, obrigatoria = [], [], None, False
         for a in (eu or {}).get('available_actions') or []:
             acoes.append(ACOES.get(a['action'], a['action']))
+            if not a['action'].startswith('send_message_to_'):
+                acoes_reais.append(a['action'])
             obrigatoria = obrigatoria or bool(a.get('mandatory'))
             if a.get('due_date') and (prazo is None or a['due_date'] < prazo):
                 prazo = a['due_date']
@@ -127,8 +129,9 @@ def reclamacoes(ml, motivos, pedidos):
             'itens': (pedidos.get(pedido) or {}).get('itens', []), 'comprador': (pedidos.get(pedido) or {}).get('comprador'),
             'total': (pedidos.get(pedido) or {}).get('total'), 'data': c.get('date_created'), 'atualizada': c.get('last_updated'),
             'acoes': acoes, 'prazo': prazo, 'full': bool(c.get('fulfilled')),
-            # Mediação sem nenhuma ação disponível para o vendedor (ex.: Full) fica com o ML: só acompanhar
-            'precisa': obrigatoria or prazo is not None or (mediacao and bool(acoes)),
+            # Mediação em que o vendedor só pode mandar mensagem (ex.: Full, devolução em revisão) fica com o ML:
+            # só acompanhar. Precisa de ação quando é obrigatória, tem prazo ou há uma ação de verdade (reembolso etc.)
+            'precisa': obrigatoria or prazo is not None or (mediacao and bool(acoes_reais)),
             'devolucao': devolucao,
             'link': (f'https://www.mercadolivre.com.br/vendas/{pedido}/detalhe' if pedido
                      else 'https://www.mercadolivre.com.br/post-purchase/post-sales?main.filter=problems-to-manage'),
