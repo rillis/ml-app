@@ -180,6 +180,59 @@ def _gerar_saida(ml, job):
     return resultado
 
 
+def _conferir_seguro(ml, job, v):
+    try:
+        _conferir(ml, job, v)
+    except MLError as err:
+        v['etapa'] = 'erro'
+        v['erro'] = str(err)
+    _salvar(job)
+
+
+def retentar(venda):
+    """Pede ao worker para tentar de novo uma venda que deu erro no lote em andamento (chamado pelo site).
+    O pedido fica num arquivo à parte porque o worker regrava o job.json a cada passo."""
+    with estado.trava('job'):
+        job = job_atual()
+        if not job or job.get('status') not in ('fila', 'processando'):
+            raise LoteEmAndamento('O processamento já terminou.')
+        v = next((x for x in job['vendas'] if str(x['venda']) == str(venda)), None)
+        if not v or v['etapa'] != 'erro':
+            raise ValueError('Essa venda não está com erro neste processamento.')
+        pedido = estado.ler('retentar') or {}
+        vendas = set(pedido.get('vendas') or []) if pedido.get('job') == job['id'] else set()
+        vendas.add(str(v['venda']))
+        estado.gravar('retentar', {'job': job['id'], 'vendas': sorted(vendas)})
+
+
+def _retentativas(job):
+    """Aplica os pedidos de nova tentativa: as vendas voltam para a fila, sem a nota recusada."""
+    with estado.trava('job'):
+        pedido = estado.ler('retentar') or {}
+        estado.apagar('retentar')
+    if pedido.get('job') != job['id']:
+        return []
+    pedidas = set(pedido.get('vendas') or [])
+    voltam = [v for v in job['vendas'] if str(v['venda']) in pedidas and v['etapa'] == 'erro']
+    for v in voltam:
+        log.info('Venda %s: nova tentativa', v['venda'])
+        v.update(etapa='fila', erro=None, invoice_id=None, nf=None)
+    if voltam:
+        _salvar(job)
+    return voltam
+
+
+def _fechar(job):
+    """Passa o lote para 'gerando', a menos que tenha chegado um pedido de nova tentativa."""
+    with estado.trava('job'):
+        pedido = estado.ler('retentar') or {}
+        if pedido.get('job') == job['id'] and pedido.get('vendas'):
+            return False
+        job['status'] = 'gerando'
+        estado.gravar('job', job)
+        return True
+
+
 def rodar(ml):
     """Executa (ou retoma) o lote atual até o fim. Chamado pelo worker numa thread."""
     job = em_andamento()
@@ -192,15 +245,16 @@ def rodar(ml):
 
     for v in job['vendas']:
         if v['etapa'] in ('fila', 'conferindo', 'emitindo'):
-            try:
-                _conferir(ml, job, v)
-            except MLError as err:
-                v['etapa'] = 'erro'
-                v['erro'] = str(err)
-            _salvar(job)
+            _conferir_seguro(ml, job, v)
 
     inicio = datetime.fromisoformat(job['iniciado_em'])
-    while any(v['etapa'] in ESPERANDO for v in job['vendas']):
+    while True:
+        for v in _retentativas(job):
+            _conferir_seguro(ml, job, v)
+        if not any(v['etapa'] in ESPERANDO for v in job['vendas']):
+            if _fechar(job):
+                break
+            continue
         time.sleep(config.INTERVALO_CONSULTA)
         for v in job['vendas']:
             if v['etapa'] in ESPERANDO:
@@ -212,8 +266,6 @@ def rodar(ml):
             _avisar_demora(job)
         _salvar(job)
 
-    job['status'] = 'gerando'
-    _salvar(job)
     try:
         job['resultado'] = _gerar_saida(ml, job)
     except Exception as err:

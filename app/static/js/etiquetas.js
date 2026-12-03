@@ -33,6 +33,7 @@ const bloqueada = (v) => v.em_processamento || v.sem_dados_fiscais;
 const marcadas = new Set();
 let jaCarregou = false;
 let pollJob = null;
+const retentando = new Set(); // vendas com pedido de nova tentativa ainda não atendido pelo worker
 
 function el(tag, attrs = {}, ...filhos) {
     const e = document.createElement(tag);
@@ -51,7 +52,7 @@ function el(tag, attrs = {}, ...filhos) {
 const alerta = (tipo, texto) => el('div', { class: `rounded-lg px-3 py-2 my-2 text-sm ${COR[tipo]}` }, texto);
 
 // rota[&parâmetros]: 'vendas&atualizar=1' vira GET /etiquetas/api/vendas?atualizar=1
-const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', baixa: 'api/baixa', historico: 'api/historico' };
+const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
 async function api(rota, opcoes = {}) {
     const [nome, ...extra] = rota.split('&');
     const r = await fetch('/etiquetas/' + ROTAS[nome] + (extra.length ? '?' + extra.join('&') : ''), {
@@ -195,7 +196,29 @@ function icone(etapa) {
     return el('span', { class: `${base} border-[3px] border-blue-900 border-t-blue-400 girando` });
 }
 
+function botaoRetentar(job, v) {
+    const id = String(v.venda);
+    if (job.status === 'gerando') return null;
+    const pedido = retentando.has(id);
+    const erro = el('span', { class: 'text-xs text-red-400' });
+    const b = el('button', { type: 'button', class: CLASSE_BOTAO.replace('py-2 px-4', 'py-1 px-3 text-sm'), disabled: pedido }, pedido ? 'Pedido…' : '↻ Tentar de novo');
+    b.addEventListener('click', async () => {
+        b.disabled = true;
+        b.textContent = 'Pedido…';
+        try {
+            await api('retentar', { method: 'POST', body: JSON.stringify({ venda: id }) });
+            retentando.add(id);
+        } catch (err) {
+            b.disabled = false;
+            b.textContent = '↻ Tentar de novo';
+            erro.textContent = err.message;
+        }
+    });
+    return el('div', { class: 'flex items-center gap-2 mt-2 ml-8' }, b, erro);
+}
+
 function mostrarJob(job) {
+    for (const v of job.vendas) if (v.etapa !== 'erro') retentando.delete(String(v.venda));
     const total = job.vendas.length;
     const feitas = job.vendas.filter((v) => v.etapa === 'pronta' || v.etapa === 'erro').length;
     $('#procTitulo').textContent = job.status === 'gerando' ? 'Gerando os PDFs…' : `Processando ${feitas}/${total}…`;
@@ -210,6 +233,7 @@ function mostrarJob(job) {
                 el('div', { class: 'text-sm text-gray-400' }, `venda ${v.venda}` + (v.nf ? ` · NF ${v.nf}` : ''))),
             el('span', { class: 'text-sm text-gray-400 text-right' }, ETAPAS[v.etapa] || v.etapa)),
         v.erro ? el('div', { class: 'text-sm text-red-400 mt-1 ml-8' }, v.erro) : null,
+        v.etapa === 'erro' ? botaoRetentar(job, v) : null,
     )));
     abrir('#modalProcessando');
 }
@@ -297,6 +321,10 @@ function mostrarResultado(res, job = null) {
     $('#resDownloads').replaceChildren(...downloads);
 
     $('#resErros').replaceChildren(...erros.map((e) => alerta('erro', (e.comprador ? `${e.comprador} (venda ${e.venda}): ` : '') + e.erro)));
+    const falhas = job ? erros.filter((e) => e.venda).map((e) => String(e.venda)) : [];
+    $('#btnRetentarResultado').textContent = falhas.length === 1 ? '↻ Tentar de novo' : `↻ Tentar de novo (${falhas.length})`;
+    $('#btnRetentarResultado').classList.toggle('hidden', !falhas.length);
+    $('#btnRetentarResultado').dataset.vendas = falhas.join(',');
     $('#resMensagem').value = res.mensagem || '';
     for (const id of ['#resMensagemTitulo', '#resMensagem', '#btnCopiar']) $(id).classList.toggle('hidden', !res.mensagem);
 
@@ -323,6 +351,25 @@ $('#btnFecharResultado').addEventListener('click', async () => {
     if (jobDoResultado) {
         jobDoResultado = null;
         try { await api('visto', { method: 'POST', body: '{}' }); } catch { /* sem problema */ }
+    }
+});
+
+// Erros do lote que terminou: as vendas vão para um lote novo (o servidor confere se ainda estão pendentes).
+$('#btnRetentarResultado').addEventListener('click', async () => {
+    const b = $('#btnRetentarResultado');
+    const ids = b.dataset.vendas.split(',').filter(Boolean);
+    b.disabled = true;
+    try {
+        if (jobDoResultado) { jobDoResultado = null; await api('visto', { method: 'POST', body: '{}' }).catch(() => {}); }
+        const job = await api('processar', { method: 'POST', body: JSON.stringify({ vendas: ids }) });
+        fechar('#modalResultado');
+        mostrarJob(job);
+        iniciarPoll();
+        carregarVendas(true);
+    } catch (err) {
+        $('#resErros').append(alerta('erro', err.message));
+    } finally {
+        b.disabled = false;
     }
 });
 

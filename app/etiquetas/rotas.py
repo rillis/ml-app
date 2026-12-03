@@ -92,6 +92,18 @@ def criar_blueprint():
             return jsonify({'erro': 'Lote não encontrado'}), 404
         return jsonify({'baixas': baixas})
 
+    @app.post('/api/job/retentar')
+    def api_job_retentar():
+        _exigir_json()
+        venda = str((request.get_json(silent=True) or {}).get('venda') or '')
+        if not venda.isdigit():
+            return jsonify({'erro': 'Venda inválida.'}), 400
+        try:
+            processamento.retentar(venda)
+        except (processamento.LoteEmAndamento, ValueError) as err:
+            return jsonify({'erro': str(err)}), 409
+        return jsonify({'ok': True}), 202
+
     @app.post('/api/job/visto')
     def api_job_visto():
         _exigir_json()
