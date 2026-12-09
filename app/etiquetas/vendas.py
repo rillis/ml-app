@@ -1,12 +1,16 @@
 """Vendas que ainda precisam passar pelo site: aguardando NF ou prontas para imprimir."""
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from app.etiquetas import config, estado
+from app.etiquetas.ml import MLError
 
 NF_PENDENTE = 'nf_pendente'
 PRONTA = 'pronta'
+IMPRESSA = 'impressa'  # só no lote personalizado: a etiqueta já saiu e vai ser reimpressa
 SUBSTATUS = {'invoice_pending': NF_PENDENTE, 'ready_to_print': PRONTA}
+MAX_PERSONALIZADO = 100
 PAGINA = 50
 # Envios nesses estados não voltam a ficar pendentes: não precisa consultar de novo.
 FINAIS = {'shipped', 'delivered', 'not_delivered', 'cancelled'}
@@ -17,11 +21,13 @@ _faturaveis = set()
 
 
 def _pedidos_pagos(ml, dias):
+    """Pedidos pagos nos últimos dias, pela data do pagamento (date_closed): um pedido criado há
+    semanas e pago só agora também precisa de NF."""
     desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime('%Y-%m-%dT%H:%M:%S.000-00:00')
     offset = 0
     while True:
         r = ml.get('/orders/search', params={
-            'seller': ml.uid, 'order.status': 'paid', 'order.date_created.from': desde,
+            'seller': ml.uid, 'order.status': 'paid', 'order.date_closed.from': desde,
             'sort': 'date_desc', 'limit': PAGINA, 'offset': offset,
         })
         yield from r['results']
@@ -97,31 +103,110 @@ def listar(ml, dias=None):
         p0 = pedidos[0]
         if str(p0.get('pack_id') or p0['id']) in processadas:
             continue
-        entrega = ((e.get('lead_time') or {}).get('estimated_delivery_time') or {}).get('date')
-        vendas.append({
-            'venda': p0.get('pack_id') or p0['id'],
-            'pedidos': [p['id'] for p in pedidos],
-            'envio_id': envio_id,
-            'situacao': situacao,
-            'data': p0['date_created'],
-            'entrega': entrega,
-            'comprador': nome_destinatario(e, p0),
-            'apelido': (p0.get('buyer') or {}).get('nickname'),
-            'total': round(sum(p.get('total_amount') or 0 for p in pedidos), 2),
-            'b2b': any('b2b' in (p.get('tags') or []) for p in pedidos),
-            'itens': [
-                {
-                    'item_id': it['item']['id'],
-                    'sku': it['item'].get('seller_sku') or '',
-                    'titulo': it['item'].get('title'),
-                    'qtd': it['quantity'],
-                }
-                for p in pedidos for it in p['order_items']
-            ],
-        })
+        vendas.append(_montar(pedidos, envio_id, e, situacao))
+    _marcar_fiscais(ml, vendas)
+    vendas.sort(key=lambda v: v['data'])
+    return vendas
+
+
+def _montar(pedidos, envio_id, e, situacao):
+    p0 = pedidos[0]
+    entrega = ((e.get('lead_time') or {}).get('estimated_delivery_time') or {}).get('date')
+    return {
+        'venda': p0.get('pack_id') or p0['id'],
+        'pedidos': [p['id'] for p in pedidos],
+        'envio_id': envio_id,
+        'situacao': situacao,
+        'data': p0['date_created'],
+        'entrega': entrega,
+        'comprador': nome_destinatario(e, p0),
+        'apelido': (p0.get('buyer') or {}).get('nickname'),
+        'total': round(sum(p.get('total_amount') or 0 for p in pedidos), 2),
+        'b2b': any('b2b' in (p.get('tags') or []) for p in pedidos),
+        'itens': [
+            {
+                'item_id': it['item']['id'],
+                'sku': it['item'].get('seller_sku') or '',
+                'titulo': it['item'].get('title'),
+                'qtd': it['quantity'],
+            }
+            for p in pedidos for it in p['order_items']
+        ],
+    }
+
+
+def _marcar_fiscais(ml, vendas):
     pend_nf = [v for v in vendas if v['situacao'] == NF_PENDENTE]
     ruins = _sem_dados_fiscais(ml, [it['item_id'] for v in pend_nf for it in v['itens']])
     for v in vendas:
         v['sem_dados_fiscais'] = v['situacao'] == NF_PENDENTE and any(it['item_id'] in ruins for it in v['itens'])
-    vendas.sort(key=lambda v: v['data'])
-    return vendas
+
+
+def codigos(texto):
+    """Códigos de venda num texto colado (separados por vírgula, espaço ou linha; aceita o # do painel)."""
+    return list(dict.fromkeys(re.findall(r'\d+', str(texto or ''))))
+
+
+def _pedidos_do_codigo(ml, codigo):
+    """Pedidos de uma venda pelo código do pacote ou de um dos pedidos. None se não existir nesta conta."""
+    pack = ml.get_or_none(f'/packs/{codigo}')
+    if pack and pack.get('orders'):
+        return [ml.get(f'/orders/{o["id"]}') for o in pack['orders']]
+    pedido = ml.get_or_none(f'/orders/{codigo}')
+    if not pedido:
+        return None
+    if pedido.get('pack_id') and str(pedido['pack_id']) != str(codigo):
+        return _pedidos_do_codigo(ml, pedido['pack_id'])
+    return [pedido]
+
+
+ENVIO_FORA = {'shipped': 'já foi enviada', 'delivered': 'já foi entregue', 'not_delivered': 'não foi entregue',
+              'cancelled': 'teve o envio cancelado', 'pending': 'ainda não tem envio liberado',
+              'handling': 'ainda não tem envio liberado'}
+
+
+def _buscar_um(ml, codigo):
+    """(venda, None) ou (None, motivo)."""
+    try:
+        return _buscar_um_ml(ml, codigo)
+    except MLError as err:
+        if err.status in (400, 403, 404):  # código de outra conta ou que não é venda
+            return None, 'Venda não encontrada nesta conta.'
+        return None, f'Não consegui consultar no ML ({err.status}).'
+
+
+def _buscar_um_ml(ml, codigo):
+    pedidos = _pedidos_do_codigo(ml, codigo)
+    if not pedidos:
+        return None, 'Venda não encontrada nesta conta.'
+    if any(p.get('status') != 'paid' for p in pedidos):
+        return None, f"Venda {pedidos[0].get('status')}: não dá para emitir nem imprimir."
+    envio_id = (pedidos[0].get('shipping') or {}).get('id')
+    if not envio_id:
+        return None, 'Venda sem envio pelo Mercado Envios.'
+    e = ml.envio(envio_id)
+    if (e.get('logistic') or {}).get('type') == 'fulfillment':
+        return None, 'Venda do Full: a etiqueta é do Mercado Livre.'
+    sub = e.get('substatus')
+    situacao = SUBSTATUS.get(sub) or (IMPRESSA if sub == 'printed' else None)
+    if e.get('status') != 'ready_to_ship' or not situacao:
+        motivo = ENVIO_FORA.get(e.get('status'), f"está com o envio em {e.get('status')}/{sub}")
+        return None, f'A venda {motivo}: a etiqueta não está disponível.'
+    return _montar(pedidos, envio_id, e, situacao), None
+
+
+def buscar(ml, codigos_):
+    """Vendas pelos códigos, para um lote montado à mão: entram também as que já têm NF e as já
+    impressas (a etiqueta é reimpressa). Devolve (vendas, problemas) na ordem em que vieram."""
+    codigos_ = codigos_[:MAX_PERSONALIZADO]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        resultados = list(pool.map(lambda c: _buscar_um(ml, c), codigos_))
+    vendas, problemas, vistas = [], [], set()
+    for codigo, (v, motivo) in zip(codigos_, resultados):
+        if motivo:
+            problemas.append({'codigo': codigo, 'erro': motivo})
+        elif v['envio_id'] not in vistas:  # pacote e pedido do mesmo pacote: entra uma vez
+            vistas.add(v['envio_id'])
+            vendas.append(v)
+    _marcar_fiscais(ml, vendas)
+    return vendas, problemas

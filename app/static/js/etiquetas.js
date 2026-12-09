@@ -52,7 +52,7 @@ function el(tag, attrs = {}, ...filhos) {
 const alerta = (tipo, texto) => el('div', { class: `rounded-lg px-3 py-2 my-2 text-sm ${COR[tipo]}` }, texto);
 
 // rota[&parâmetros]: 'vendas&atualizar=1' vira GET /etiquetas/api/vendas?atualizar=1
-const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
+const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
 async function api(rota, opcoes = {}) {
     const [nome, ...extra] = rota.split('&');
     const r = await fetch('/etiquetas/' + ROTAS[nome] + (extra.length ? '?' + extra.join('&') : ''), {
@@ -185,6 +185,87 @@ $('#btnConfirmar').addEventListener('click', async () => {
         $('#confirmarTexto').replaceChildren(alerta('erro', err.message));
     } finally {
         $('#btnConfirmar').disabled = false;
+    }
+});
+
+// ------------------------------------------------------------------ lote personalizado
+
+const SITUACAO_PERS = {
+    nf_pendente: ['emite a NF', COR.nf],
+    pronta: ['NF emitida · imprime', COR.pronta],
+    impressa: ['já impressa · reimprime', COR.b2b],
+};
+let persVendas = [];
+
+$('#btnPersonalizado').addEventListener('click', () => {
+    $('#persResultado').replaceChildren();
+    persVendas = [];
+    atualizarPers();
+    abrir('#modalPersonalizado');
+    $('#persTexto').focus();
+});
+$('#persTexto').addEventListener('input', () => { persVendas = []; $('#persResultado').replaceChildren(); atualizarPers(); });
+
+function atualizarPers() {
+    const n = persVendas.length;
+    $('#btnPersProcessar').textContent = n ? `Processar ${n}` : 'Processar';
+    $('#btnPersProcessar').disabled = !n || pollJob !== null;
+}
+
+$('#btnPersConferir').addEventListener('click', async () => {
+    const b = $('#btnPersConferir');
+    b.disabled = true;
+    b.textContent = 'Conferindo…';
+    persVendas = [];
+    atualizarPers();
+    try {
+        const r = await api('personalizado', { method: 'POST', body: JSON.stringify({ texto: $('#persTexto').value }) });
+        const fora = [];
+        for (const v of r.vendas) {
+            if (v.sem_dados_fiscais) fora.push({ v, erro: 'Anúncio sem dados fiscais: corrija no ML antes de emitir a NF.' });
+            else if (v.em_processamento) fora.push({ v, erro: 'Já está no processamento em andamento.' });
+            else persVendas.push(v);
+        }
+        const nf = persVendas.filter((v) => v.situacao === 'nf_pendente').length;
+        const linha = (v, direita, erro) => el('li', { class: 'border rounded-lg px-3 py-2 ' + (erro ? 'border-red-900' : 'border-gray-700') },
+            el('div', { class: 'flex flex-wrap justify-between items-center gap-2' },
+                el('div', { class: 'min-w-0' },
+                    el('div', {}, v.comprador || `Código ${v.codigo}`),
+                    el('div', { class: 'text-sm text-gray-400' }, v.venda ? `venda ${v.venda} · ` + v.itens.map((it) => `${it.qtd}x ${it.sku || '(sem SKU)'}`).join(', ') : '')),
+                direita),
+            erro ? el('div', { class: 'text-sm text-red-400 mt-1' }, erro) : null);
+        $('#persResultado').replaceChildren(
+            persVendas.length || fora.length || r.problemas.length ? el('ul', { class: 'space-y-2' },
+                persVendas.map((v) => linha(v, el('span', { class: `${TAG} ${SITUACAO_PERS[v.situacao][1]}` }, SITUACAO_PERS[v.situacao][0]))),
+                fora.map(({ v, erro }) => linha(v, el('span', { class: `${TAG} ${COR.erro}` }, 'fica de fora'), erro)),
+                r.problemas.map((p) => linha(p, el('span', { class: `${TAG} ${COR.erro}` }, 'fica de fora'), p.erro))) : null,
+            persVendas.length ? el('p', { class: 'text-sm text-gray-300 mt-3' },
+                (nf ? `${nf} NF-e serão emitidas (não dá para desfazer) e ` : '') +
+                `${persVendas.length} etiqueta(s) saem juntas num PDF só.`) : alerta('aviso', 'Nenhuma venda para processar.'),
+        );
+    } catch (err) {
+        $('#persResultado').replaceChildren(alerta('erro', err.message));
+    } finally {
+        b.disabled = false;
+        b.textContent = 'Conferir';
+        atualizarPers();
+    }
+});
+
+$('#btnPersProcessar').addEventListener('click', async () => {
+    const b = $('#btnPersProcessar');
+    b.disabled = true;
+    try {
+        const job = await api('processar', { method: 'POST', body: JSON.stringify({ vendas: persVendas.map((v) => String(v.venda)), personalizado: true }) });
+        fechar('#modalPersonalizado');
+        $('#persTexto').value = '';
+        persVendas = [];
+        mostrarJob(job);
+        iniciarPoll();
+        carregarVendas(true);
+    } catch (err) {
+        $('#persResultado').append(alerta('erro', err.message));
+        b.disabled = false;
     }
 });
 
@@ -383,25 +464,51 @@ $('#btnCopiar').addEventListener('click', async () => {
 
 // ------------------------------------------------------------------ histórico
 
+let historico = [];
+
 async function carregarHistorico() {
-    let itens = [];
-    try { itens = await api('historico'); } catch { /* mantém vazio */ }
+    try { historico = await api('historico'); } catch { /* mantém o que já tinha */ }
+    desenharHistorico();
+}
+
+const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Vendas do lote que batem com a busca: código da venda ou do pedido, NF ou nome do comprador.
+function vendasDaBusca(h, termo) {
+    const digitos = termo.replace(/\D/g, '');
+    const soNumero = digitos && /^[\d\s.#-]+$/.test(termo);
+    return h.vendas.filter((v) => soNumero
+        ? [v.venda, ...(v.pedidos || [])].some((c) => String(c).includes(digitos)) || String(v.nf ?? '') === digitos
+        : semAcento(v.comprador).includes(semAcento(termo)));
+}
+
+function desenharHistorico() {
     const box = $('#historico');
-    if (!itens.length) { box.replaceChildren(el('p', { class: 'text-sm text-gray-400' }, 'Nenhum processamento ainda.')); return; }
+    if (!historico.length) { box.replaceChildren(el('p', { class: 'text-sm text-gray-400' }, 'Nenhum processamento ainda.')); return; }
+    const termo = $('#buscaHistorico').value.trim();
+    const lotes = historico.map((h) => ({ h, achadas: termo ? vendasDaBusca(h, termo) : [] }))
+        .filter(({ achadas }) => !termo || achadas.length);
+    if (!lotes.length) { box.replaceChildren(el('p', { class: 'text-sm text-gray-400' }, `Nenhuma venda encontrada para "${termo}" nos últimos 30 dias.`)); return; }
     const botao = CLASSE_BOTAO.replace('py-2 px-4', 'py-1.5 px-3 text-sm');
-    box.replaceChildren(...itens.map((h) => {
+    box.replaceChildren(...lotes.map(({ h, achadas }) => {
         const linha = `${h.vendas.length} venda(s)` + (h.vendas.some((v) => v.nf) ? ' · NF ' + faixasNf(h.vendas.map((v) => v.nf)) : '');
-        return el('div', { class: 'bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 flex flex-wrap sm:flex-nowrap justify-between items-center gap-2' },
-        el('div', { class: 'min-w-0' },
-            el('div', {}, horaCurta(h.criado_em)),
-            el('div', { class: 'text-sm text-gray-400 truncate', title: linha }, linha)),
-        el('div', { class: 'flex flex-wrap sm:flex-nowrap gap-2 sm:shrink-0' },
-            h.danfe ? el('a', { class: botao, href: urlArquivo(h.pasta, h.danfe) }, '⬇ DANFEs') : null,
-            h.etiquetas ? el('a', { class: botao, href: urlArquivo(h.pasta, h.etiquetas) }, '⬇ Etiquetas') : null,
-            el('button', { type: 'button', class: botao, onclick: () => mostrarResultado(h) }, 'Ver mensagem')),
+        return el('div', { class: 'bg-gray-800 border rounded-xl px-4 py-3 ' + (achadas.length ? 'border-blue-500' : 'border-gray-700') },
+            el('div', { class: 'flex flex-wrap sm:flex-nowrap justify-between items-center gap-2' },
+                el('div', { class: 'min-w-0' },
+                    el('div', {}, horaCurta(h.criado_em)),
+                    el('div', { class: 'text-sm text-gray-400 truncate', title: linha }, linha)),
+                el('div', { class: 'flex flex-wrap sm:flex-nowrap gap-2 sm:shrink-0' },
+                    h.danfe ? el('a', { class: botao, href: urlArquivo(h.pasta, h.danfe) }, '⬇ DANFEs') : null,
+                    h.etiquetas ? el('a', { class: botao, href: urlArquivo(h.pasta, h.etiquetas) }, '⬇ Etiquetas') : null,
+                    el('button', { type: 'button', class: botao, onclick: () => mostrarResultado(h) }, 'Ver mensagem'))),
+            achadas.length ? el('ul', { class: 'mt-2 pt-2 border-t border-gray-700 text-sm space-y-0.5' }, achadas.map((v) => el('li', {},
+                el('span', { class: 'text-blue-300 font-semibold' }, `→ ${v.comprador}`),
+                el('span', { class: 'text-gray-400' }, ` · venda ${v.venda}` + (v.nf ? ` · NF ${v.nf}` : ''))))) : null,
         );
     }));
 }
+
+$('#buscaHistorico').addEventListener('input', desenharHistorico);
 
 // [5214, 5212, 5213, 5220] -> "5212 a 5214, 5220"
 function faixasNf(nfs) {

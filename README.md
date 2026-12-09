@@ -217,6 +217,12 @@ Reúne as vendas do Mercado Envios que aguardam NF-e (`invoice_pending`) ou que 
 3. Gera os arquivos do lote: `AAAAMMDD-HHMM_Danfe.pdf` (DANFEs em A4) e o PDF das etiquetas 10x15 com o resumo de separação no fim.
 4. Monta a mensagem para o fornecedor ("Bom dia! Tudo bem? Segue vendas de hoje: …"), com os tratamentos de SKU, os kits e as quantidades por extenso, e cruza os itens com o estoque de devoluções (`ml_estoque`).
 
+A lista busca os pedidos pagos nos últimos `ETIQUETAS_DIAS_BUSCA` dias pela data do pagamento. Uma venda com erro no lote pode ser tentada de novo pelo modal do processamento.
+
+**Lote personalizado:** o botão "Lote personalizado" recebe os códigos das vendas (pacote ou pedido, separados por vírgula), confere cada uma e processa todas num lote só: emite a NF das que ainda não têm e gera as etiquetas de todas juntas, inclusive as já impressas (reimpressão). Vendas já enviadas, do Full ou de outra conta ficam de fora.
+
+O histórico tem uma busca por código da venda, NF ou comprador, que mostra em qual lote a venda saiu.
+
 O estado do lote fica em `data/etiquetas/estado/`. Se o container reiniciar, o lote continua de onde parou. Os lotes dos últimos 30 dias (`ETIQUETAS_HISTORICO_DIAS`) ficam no histórico, com os PDFs e a mensagem, em `data/etiquetas/output/`.
 
 **Alerta no Discord:** em dias úteis (sem fins de semana e feriados nacionais), entre `ETIQUETAS_ALERTA_INICIO` e `ETIQUETAS_ALERTA_FIM`, o worker confere as etiquetas pendentes. Quando passa de `ETIQUETAS_ALERTA_LIMITE`, menciona o cargo com a contagem e o link da aba. Só menciona de novo se entrar venda nova na fila ou depois de `ETIQUETAS_ALERTA_LEMBRETE_MIN`.

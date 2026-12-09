@@ -175,7 +175,7 @@ def _gerar_saida(ml, job):
     resultado['avisos'] += avisos
     estado.gravar_json(pasta / 'resultado.json', {
         'id': ts, 'criado_em': estado.agora().isoformat(), **resultado,
-        'vendas': [{k: v[k] for k in ('venda', 'comprador', 'nf', 'itens', 'total')} for v in prontas],
+        'vendas': [{k: v[k] for k in ('venda', 'pedidos', 'comprador', 'nf', 'itens', 'total')} for v in prontas],
     })
     return resultado
 

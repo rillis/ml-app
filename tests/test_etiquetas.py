@@ -100,3 +100,46 @@ def test_tentar_de_novo_venda_com_erro_no_lote(monkeypatch):
     assert [v['etapa'] for v in job['vendas']] == ['pronta', 'pronta']
     with pytest.raises(processamento.LoteEmAndamento):
         processamento.retentar(1)
+
+
+class _MLBusca:
+    """ML de mentira para o lote personalizado."""
+    uid = 1
+    PEDIDOS = {
+        11: {'id': 11, 'status': 'paid', 'pack_id': 99, 'shipping': {'id': 501}, 'date_created': 'x',
+             'buyer': {'nickname': 'A'}, 'total_amount': 10, 'order_items': [{'item': {'id': 'MLB1'}, 'quantity': 1}]},
+        12: {'id': 12, 'status': 'paid', 'pack_id': 99, 'shipping': {'id': 501}, 'date_created': 'x',
+             'buyer': {'nickname': 'A'}, 'total_amount': 5, 'order_items': [{'item': {'id': 'MLB2'}, 'quantity': 2}]},
+        20: {'id': 20, 'status': 'paid', 'shipping': {'id': 502}, 'date_created': 'x', 'buyer': {'nickname': 'B'},
+             'total_amount': 7, 'order_items': [{'item': {'id': 'MLB3'}, 'quantity': 1}]},
+        30: {'id': 30, 'status': 'paid', 'shipping': {'id': 503}, 'date_created': 'x', 'buyer': {'nickname': 'C'},
+             'total_amount': 7, 'order_items': [{'item': {'id': 'MLB3'}, 'quantity': 1}]},
+    }
+    ENVIOS = {501: ('ready_to_ship', 'printed'), 502: ('ready_to_ship', 'invoice_pending'), 503: ('shipped', None)}
+
+    def get_or_none(self, caminho, params=None):
+        tipo, cod = caminho.strip('/').split('/')[:2]
+        if tipo == 'packs':
+            return {'orders': [{'id': 11}, {'id': 12}]} if cod == '99' else None
+        if tipo == 'orders':
+            return self.PEDIDOS.get(int(cod))
+        return {'status': True}  # can_invoice
+
+    def get(self, caminho, params=None):
+        return self.get_or_none(caminho, params)
+
+    def envio(self, envio_id):
+        st, sub = self.ENVIOS[envio_id]
+        return {'status': st, 'substatus': sub, 'logistic': {'type': 'xd_drop_off'}}
+
+
+def test_lote_personalizado_busca_pelos_codigos():
+    from app.etiquetas import vendas
+
+    cods = vendas.codigos('#12, 20\n30 , 777777, 99')
+    assert cods == ['12', '20', '30', '777777', '99']
+    achadas, problemas = vendas.buscar(_MLBusca(), cods)
+    # o pedido 12 é do pacote 99: entra uma vez, com os dois pedidos, e é reimpresso
+    assert [(v['venda'], v['pedidos'], v['situacao']) for v in achadas] == [
+        (99, [11, 12], 'impressa'), (20, [20], 'nf_pendente')]
+    assert [p['codigo'] for p in problemas] == ['30', '777777']

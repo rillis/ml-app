@@ -28,7 +28,7 @@ ML_TOKENS_URL = (_env('ML_TOKENS_URL', '') or '').rstrip('/')
 ML_TOKEN_NOME = _env('ML_TOKEN_NOME', '')
 
 # Vendas
-DIAS_BUSCA = _env('ETIQUETAS_DIAS_BUSCA', 15, int)                    # dias para trás na busca de pedidos
+DIAS_BUSCA = _env('ETIQUETAS_DIAS_BUSCA', 15, int)                    # dias para trás na busca de pedidos (pela data do pagamento)
 CACHE_VENDAS_SEGUNDOS = _env('ETIQUETAS_CACHE_VENDAS_SEGUNDOS', 30, int)
 
 # Processamento

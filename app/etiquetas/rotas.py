@@ -50,14 +50,39 @@ def criar_blueprint():
             'vendas': [{**v, 'em_processamento': v['venda'] in em_lote} for v in lista],
         })
 
+    @app.post('/api/personalizado')
+    def api_personalizado():
+        """Confere os códigos colados para o lote personalizado (só leitura)."""
+        _exigir_json()
+        cods = vendas.codigos((request.get_json(silent=True) or {}).get('texto'))
+        if not cods:
+            return jsonify({'erro': 'Cole os códigos das vendas, separados por vírgula.'}), 400
+        if len(cods) > vendas.MAX_PERSONALIZADO:
+            return jsonify({'erro': f'No máximo {vendas.MAX_PERSONALIZADO} vendas por lote.'}), 400
+        try:
+            achadas, problemas = vendas.buscar(_ml, cods)
+        except MLError as err:
+            return jsonify({'erro': str(err)}), 502
+        job = processamento.em_andamento()
+        em_lote = {str(v['venda']) for v in job['vendas']} if job else set()
+        return jsonify({'vendas': [{**v, 'em_processamento': str(v['venda']) in em_lote} for v in achadas],
+                        'problemas': problemas})
+
     @app.post('/api/processar')
     def api_processar():
         _exigir_json()
-        pedidas = {str(x) for x in (request.get_json(silent=True) or {}).get('vendas') or []}
+        dados = request.get_json(silent=True) or {}
+        ordem = list(dict.fromkeys(str(x) for x in dados.get('vendas') or []))
+        pedidas = set(ordem)
         if not pedidas:
             return jsonify({'erro': 'Nenhuma venda selecionada.'}), 400
         try:
-            lista, _ = _listar(forcar=True)  # confere com a situação atual antes de emitir
+            if dados.get('personalizado'):  # confere de novo, venda por venda, inclusive as já impressas
+                if len(pedidas) > vendas.MAX_PERSONALIZADO:
+                    return jsonify({'erro': f'No máximo {vendas.MAX_PERSONALIZADO} vendas por lote.'}), 400
+                lista, _ = vendas.buscar(_ml, ordem)
+            else:
+                lista, _ = _listar(forcar=True)  # confere com a situação atual antes de emitir
         except MLError as err:
             return jsonify({'erro': str(err)}), 502
         pedidas_lista = [v for v in lista if str(v['venda']) in pedidas]
