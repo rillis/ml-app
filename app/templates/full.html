@@ -27,6 +27,10 @@
             <label class="text-sm text-gray-400 flex flex-col gap-1" title="Folga extra para venda acima da média ou atraso no envio">Segurança (dias)
                 <input id="seguranca" type="number" min="0" max="60" inputmode="numeric" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 w-full sm:w-32" oninput="aoMudarParametro()">
             </label>
+            <div class="col-span-3 sm:col-span-1 flex flex-col gap-1 sm:ml-2" title="Envio criado hoje: chega depois do prazo e cobre o ciclo mais a segurança">
+                <span class="text-sm text-gray-400">Envio de hoje segura até</span>
+                <span id="seguraAte" class="p-2 text-base sm:text-sm font-semibold text-emerald-300 tabular-nums whitespace-nowrap"></span>
+            </div>
         </div>
         <p class="text-xs text-gray-500 mb-6">Uma linha por anúncio: o que vai para o Full fica preso ao anúncio. Venda por dia = a maior média entre os últimos 30 e 60 dias completos, só das vendas pelo Full daquele anúncio. Cada envio cobre prazo + ciclo + segurança. Anúncios que o ML junta no mesmo estoque são calculados juntos. Unidades já enviadas que o ML ainda não recebeu não aparecem no estoque.</p>
 
@@ -158,8 +162,18 @@ function cartao(rotulo, valor, detalhe, destaque) {
         <div class="text-xs text-gray-400 mt-1">${detalhe}</div></div>`;
 }
 
+// Envio criado hoje: chega em hoje + prazo e cobre ciclo + segurança depois disso
+function mostrarSeguraAte() {
+    const { ciclo, prazo, seguranca } = parametros();
+    const hoje = paraTexto(new Date());
+    const ate = somarDias(hoje, prazo + ciclo + seguranca), chega = somarDias(hoje, prazo);
+    document.getElementById('seguraAte').innerHTML = `${DIAS_SEMANA[paraData(ate).getDay()]} ${dataCurta(ate)}`
+        + `<span class="ml-2 font-normal text-xs text-gray-400">chega ${DIAS_SEMANA[paraData(chega).getDay()]} ${dataCurta(chega)}</span>`;
+}
+
 function renderizar() {
     const { ciclo } = parametros();
+    mostrarSeguraAte();
     const linhas = calcular();
     linhasEnvio = linhas.filter(l => l.noEnvio);
     const comVenda = linhas.filter(l => l.principal && l.demandaGrupo > 0);
