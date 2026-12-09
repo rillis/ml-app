@@ -8,7 +8,7 @@ from app import config
 
 @pytest.mark.parametrize('caminho, texto', [
     ('/margem/', 'Simulador'), ('/clonar/', 'Buscar anúncios sem par'),
-    ('/mudanca/', 'Baixar a planilha'), ('/etiquetas/', 'Histórico'),
+    ('/mudanca/', 'Anotações'), ('/etiquetas/', 'Histórico'),
 ])
 def test_paginas_flask(cliente, caminho, texto):
     r = cliente.get(caminho)

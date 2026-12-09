@@ -102,3 +102,16 @@ def test_trocar_tabela_so_xlsx(cliente):
 def test_rotas_removidas(cliente):
     assert cliente.get('/ferramentas/api/skus').status_code != 200
     assert cliente.post('/ferramentas/api/envio').status_code != 200
+
+
+def test_anotacoes_da_mudanca(cliente):
+    from app.ferramentas import mudanca
+    (mudanca.DADOS / 'anotacoes.json').unlink(missing_ok=True)
+    assert cliente.get('/ferramentas/api/mudanca/anotacoes').get_json() == {'texto': '', 'salvo': None}
+    r = cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': 'ABC-001: só volta em março'})
+    assert r.status_code == 200 and r.get_json()['salvo']
+    assert cliente.get('/ferramentas/api/mudanca/anotacoes').get_json()['texto'] == 'ABC-001: só volta em março'
+    assert cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': 1}).status_code == 400
+    assert cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': 'x' * 100_001}).status_code == 400
+    assert cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': ''}).status_code == 200
+    assert cliente.get('/ferramentas/api/mudanca/anotacoes').get_json()['texto'] == ''

@@ -175,6 +175,7 @@ docker exec ml-app python -m app.ferramentas.margem.editar --item MLB123 --frete
 
 Baixa os anúncios numa planilha. Você edita e sobe de volta, a tela mostra as diferenças e só grava no ML quando você clica em **Aplicar**.
 
+- **Anotações:** campo livre no topo da página para anotar sobre os SKUs. Salva sozinho enquanto você digita, em `data/ferramentas/data/mudanca/anotacoes.json`.
 - **Filtros e colunas:** status, tipo e envio escolhem os anúncios. As colunas se dividem entre alteráveis e só consulta. ID (MLB) e Produto sempre vão, e coluna desmarcada não vai para a planilha nem é comparada na volta.
 - **Aba Anúncios** (uma linha por anúncio): **Status** (Ativo ↔ Pausado) e **Preço** são editáveis.
 - **Aba Produtos** (uma linha por user product): **SKU**, **Estoque local** e **Prazo (dias)** são editáveis e valem para todos os anúncios do produto. O prazo vai até 60 dias, vazio ou 0 tira, e não vale para produto no Full.

@@ -113,7 +113,61 @@ async function aplicarMudanca() {
     if (ok) iniciarJob({ tipo: 'mudanca_aplicar', plano: p.id });
 }
 
-FERRAMENTAS.aoTerminar = async tipo => {
+// Anotações sobre os SKUs: salvam sozinhas pouco depois de parar de digitar (e ao sair do campo ou da página)
+const anotacoes = { salvo: '', timer: null, salvando: null };
+
+function statusAnotacoes(texto, cor = 'text-gray-500') {
+    const s = $('#statusAnotacoes');
+    s.className = `text-xs ${cor}`;
+    s.textContent = texto;
+}
+
+async function carregarAnotacoes() {
+    const campo = $('#anotacoesMudanca');
+    try {
+        const r = await api('mudanca/anotacoes');
+        campo.value = anotacoes.salvo = r.texto || '';
+        campo.disabled = false;
+        statusAnotacoes(r.salvo ? `Salvo ${quando(r.salvo)}` : '');
+    } catch (e) {
+        statusAnotacoes(`Não consegui carregar: ${e.message}`, 'text-red-300');
+    }
+}
+
+async function salvarAnotacoes() {
+    clearTimeout(anotacoes.timer);
+    const texto = $('#anotacoesMudanca').value;
+    if (texto === anotacoes.salvo) return;
+    if (anotacoes.salvando) await anotacoes.salvando;  // uma gravação por vez, na ordem
+    if (texto === anotacoes.salvo) return;
+    statusAnotacoes('Salvando...');
+    anotacoes.salvando = api('mudanca/anotacoes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto }) })
+        .then(r => {
+            anotacoes.salvo = texto;
+            if ($('#anotacoesMudanca').value === texto) statusAnotacoes(`Salvo ${quando(r.salvo)}`, 'text-emerald-400');
+        })
+        .catch(e => statusAnotacoes(`Não salvou: ${e.message}`, 'text-red-300'))
+        .finally(() => { anotacoes.salvando = null; });
+    await anotacoes.salvando;
+}
+
+function iniciarAnotacoes() {
+    const campo = $('#anotacoesMudanca');
+    campo.addEventListener('input', () => {
+        statusAnotacoes('Não salvo ainda...');
+        clearTimeout(anotacoes.timer);
+        anotacoes.timer = setTimeout(salvarAnotacoes, 800);
+    });
+    campo.addEventListener('blur', salvarAnotacoes);
+    window.addEventListener('pagehide', () => {  // saiu com texto pendente: manda mesmo assim
+        if (campo.value !== anotacoes.salvo) {
+            fetch('/ferramentas/api/mudanca/anotacoes', { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: campo.value }) });
+        }
+    });
+    return carregarAnotacoes();
+}
+
+FERRAMENTAS.aoTerminar =async tipo => {
     if (tipo === 'mudanca_baixar' || tipo === 'mudanca_aplicar') await carregarMudanca();
 };
 
@@ -121,6 +175,7 @@ FERRAMENTAS.aoTerminar = async tipo => {
     $('#btnMudancaBaixar').addEventListener('click', baixarMudanca);
     $('#formMudanca').addEventListener('submit', enviarMudanca);
     $('#btnMudancaAplicar').addEventListener('click', aplicarMudanca);
+    iniciarAnotacoes();  // não depende do token do ML
     if (!await iniciarFerramentas()) return;
     await carregarMudanca();
 })();

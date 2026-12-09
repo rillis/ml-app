@@ -12,6 +12,16 @@
             </div>
         </header>
 
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
+            <div class="flex flex-wrap justify-between items-baseline gap-2">
+                <label for="anotacoesMudanca" class="text-lg font-semibold text-gray-200">🗒️ Anotações</label>
+                <span id="statusAnotacoes" class="text-xs text-gray-500" aria-live="polite"></span>
+            </div>
+            <textarea id="anotacoesMudanca" rows="5" spellcheck="false" disabled
+                      placeholder="Anotações sobre os SKUs (ex.: ABC-001 só volta em março, pausado até lá). Salva sozinho."
+                      class="mt-3 w-full bg-gray-900 border border-gray-700 focus:border-blue-500 focus:outline-none rounded-lg p-3 text-sm text-gray-100 font-mono resize-y disabled:opacity-60"></textarea>
+        </section>
+
         <!-- Tarefa em andamento (ou a última, até marcar como vista); a Margem, o Clonar e a Mudança dividem uma por vez -->
         <section id="painelJob" class="hidden bg-gray-800 border border-blue-500/40 rounded-xl p-4 sm:p-5 mb-6" aria-live="polite"></section>
 

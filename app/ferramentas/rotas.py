@@ -26,7 +26,8 @@ SAIDAS = {'margem': BASE / 'margem' / 'saidas', 'mudanca': BASE / 'mudanca' / 's
 TABELAS_ARQ = {'precos': PRECOS, 'apelidos': APELIDOS}
 ANTERIORES = BASE / 'data' / 'tabelas-anteriores'
 FRETE_DIVERGENTE = BASE / 'data' / 'frete-divergente.json'  # editado à mão: frete/adc do painel x API
-RE_PLANILHA = re.compile(r'^[\w-]+\.xlsx$')
+ANOTACOES_MAX = 100_000  # caracteres do campo de anotações da Mudança
+RE_PLANILHA =re.compile(r'^[\w-]+\.xlsx$')
 RE_IDS = re.compile(r'^(MLB)?\d+(,(MLB)?\d+)*$', re.I)
 
 
@@ -321,6 +322,22 @@ def criar_blueprint():
         if plano and resultado and resultado.get('id') == plano.get('id') and resultado.get('aplicado', '') >= plano.get('criado', ''):
             plano['aplicado'] = resultado['aplicado']  # o plano já foi aplicado: não oferecer de novo
         return jsonify({'download': mudanca.ler_json(d / 'ultimo-download.json'), 'plano': plano, 'resultado': resultado})
+
+    @app.get('/ferramentas/api/mudanca/anotacoes')
+    def api_mudanca_anotacoes():
+        """Anotações livres sobre os SKUs (o campo fixo da tela)."""
+        return jsonify(mudanca.ler_json(mudanca.DADOS / 'anotacoes.json', {'texto': '', 'salvo': None}))
+
+    @app.put('/ferramentas/api/mudanca/anotacoes')
+    def api_mudanca_anotacoes_salvar():
+        texto = (request.get_json(silent=True) or {}).get('texto')
+        if not isinstance(texto, str):
+            return _erro('Envie o texto das anotações')
+        if len(texto) > ANOTACOES_MAX:
+            return _erro(f'Anotações com mais de {ANOTACOES_MAX} caracteres')
+        dados = {'texto': texto, 'salvo': mudanca.agora()}
+        mudanca.gravar_json(mudanca.DADOS / 'anotacoes.json', dados)
+        return jsonify(dados)
 
     @app.post('/ferramentas/api/mudanca/planilha')
     def api_mudanca_planilha():
