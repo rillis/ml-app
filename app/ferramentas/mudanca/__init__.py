@@ -61,6 +61,21 @@ def retrato(id_):
     return ler_json(DADOS / f'retrato-{id_}.json')
 
 
+def conta_de(dados):
+    """Token (conta) do download, do plano ou do resultado; os antigos, sem conta, eram do token padrão."""
+    from app import ml
+    return (dados or {}).get('conta') or ml.token_padrao()
+
+
+def conferir_conta(conta, user_id):
+    """Para antes de gravar se o token da conta agora é de outro vendedor (ex.: token recriado com o mesmo nome)."""
+    from app.ferramentas.comum import ml
+    atual = ml.read_tokens(conta).get('user_id')
+    if user_id and atual and str(atual) != str(user_id):
+        raise SystemExit(f'O token {conta} agora é de outro vendedor ({atual}, a planilha é de {user_id}): nada foi gravado')
+    return atual
+
+
 def prazo_de(b):
     """Dias do MANUFACTURING_TIME do anúncio (vale para o produto todo) ou None."""
     for t in b.get('sale_terms') or []:

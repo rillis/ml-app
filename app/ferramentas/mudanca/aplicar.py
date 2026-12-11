@@ -8,6 +8,7 @@ Para cada mudança:
   2. grava: preço e status por anúncio; SKU e prazo uma vez por produto (o ML replica nos outros anúncios do
      produto); estoque local no depósito do produto (com a versão do estoque);
   3. relê no fim e confere o que ficou gravado.
+Grava sempre na conta do download (o token guardado no plano), conferindo antes que o token ainda é do mesmo vendedor.
 O resultado de cada mudança fica em data/mudanca/resultado-<id>.json.
 """
 import argparse
@@ -18,16 +19,21 @@ from tqdm import tqdm
 
 from app.ferramentas.comum import ml
 from app.ferramentas.comum.ml import sku_de
-from app.ferramentas.mudanca import DADOS, agora, gravar_json, ler_itens, ler_json, prazo_de
+from app.ferramentas.mudanca import DADOS, agora, conferir_conta, conta_de, gravar_json, ler_itens, ler_json, prazo_de
 
 CAMPOS = 'id,status,price,attributes,sale_terms,user_product_id,catalog_listing,available_quantity'
 log = logging.getLogger('mudanca')
 
 
-def aplicar(c, id_):
+def carregar_plano(id_):
     plano = ler_json(DADOS / f'plano-{id_}.json')
     if not plano:
         raise SystemExit(f'Plano {id_} não encontrado: envie a planilha de novo')
+    return plano
+
+
+def aplicar(c, id_):
+    plano = carregar_plano(id_)
     muds = plano['mudancas']
     if not muds:
         raise SystemExit('O plano não tem mudanças')
@@ -36,7 +42,7 @@ def aplicar(c, id_):
 
     def salvar():
         cont = {r: sum(m['resultado'] == r for m in muds) for r in ('ok', 'pulado', 'erro', 'conferir', 'enviado', 'pendente')}
-        res = {'id': id_, 'aplicado': agora(), 'contagem': cont, 'mudancas': muds, 'requisicoes': c.contagem['requisicoes']}
+        res = {'id': id_, 'aplicado': agora(), 'conta': conta_de(plano), 'conta_rotulo': plano.get('conta_rotulo'), 'contagem': cont, 'mudancas': muds, 'requisicoes': c.contagem['requisicoes']}
         gravar_json(DADOS / f'resultado-{id_}.json', res)
         gravar_json(DADOS / 'ultimo-resultado.json', res)
         return cont
@@ -170,8 +176,13 @@ def main():
     ap.add_argument('--plano', required=True)
     args = ap.parse_args()
     trava = ml.travar_busca()  # noqa: F841
+    id_ = args.plano.strip()
+    plano = carregar_plano(id_)
+    conta = conta_de(plano)
+    log.info(f'Conta {plano.get("conta_rotulo") or conta} (token {conta})')
     try:
-        aplicar(ml.MLClient(), args.plano.strip())
+        conferir_conta(conta, plano.get('user_id'))
+        aplicar(ml.MLClient(token=conta), id_)
     except KeyboardInterrupt:
         log.warning('Parado no meio: confira o resultado; o que foi enviado já está no ML.')
         sys.exit(130)

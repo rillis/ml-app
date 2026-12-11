@@ -1,11 +1,12 @@
 """Baixa os anúncios do ML numa planilha para editar (mudança em massa).
 
-Uso:  python -m app.ferramentas.mudanca.baixar [--status active,paused] [--tipo gold_special,gold_pro] [--envio full,normal]
+Uso:  python -m app.ferramentas.mudanca.baixar [--conta <token>] [--status active,paused] [--tipo gold_special,gold_pro] [--envio full,normal]
       python -m app.ferramentas.mudanca.baixar --ids MLB1,MLB2       (teste com alguns anúncios)
 
 Só lê o ML. Requisições: páginas da lista (100 por página, por status) + 1 a cada 20 anúncios + 1 por produto
 com Full (para separar o estoque do Full do estoque local). Gera mudanca/saidas/mudanca-AAAA-MM-DD_HHMM.xlsx e
-guarda em data/mudanca/retrato-<id>.json o que foi baixado, para comparar quando a planilha voltar.
+guarda em data/mudanca/retrato-<id>.json o que foi baixado (com a conta), para comparar e gravar na mesma conta
+quando a planilha voltar. --conta é o nome do token no ml-tokens (vazio = o padrão do ml-app).
 """
 import argparse
 import logging
@@ -19,6 +20,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from tqdm import tqdm
 
 from app.ferramentas.comum import ml
+from app.ferias import contas
 from app.ferramentas.comum.ml import sku_de, titulo_de
 from app.ferramentas.mudanca import (COLS_ANUNCIOS, COLS_PRODUTOS, DADOS, EDITAVEL_STATUS, OPCIONAIS, PRAZO_MAX, SAIDAS, STATUS, TIPOS,
                      agora, colunas,
@@ -112,7 +114,7 @@ def editavel_produto(l, k):
     return True
 
 
-def planilha(id_, anuncios, produtos, filtros, arq, escolhidas):
+def planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo):
     wb = Workbook()
     cinza = PatternFill('solid', start_color='D9D9D9')
     verde = PatternFill('solid', start_color='C6EFCE')
@@ -178,6 +180,7 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas):
     wl = wb.create_sheet('Leia-me')
     texto = [
         ('Mudança em massa', True),
+        (f'Conta: {rotulo}', True),
         (f'Baixada em {datetime.now():%d/%m/%Y %H:%M}: {len(anuncios)} anúncios, {len(produtos)} produtos. '
          f'Filtros: {filtros}', False),
         ('', False),
@@ -188,6 +191,7 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas):
         ('Estoque local: o do seu depósito; o Full só muda enviando produto ao ML.', False),
         ('Não mude o ID (MLB), o Produto nem a ordem das abas. Linhas apagadas são ignoradas.', False),
         ('Depois de editar, envie esta planilha na aba Mudança: ela mostra as diferenças antes de gravar.', False),
+        (f'As mudanças desta planilha vão sempre para a conta {rotulo}, a do download.', False),
         ('', False),
         (f'Código desta planilha (não mude): {id_}', False),
     ]
@@ -198,6 +202,7 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas):
     for row in wl.iter_rows():
         row[0].alignment = Alignment(wrap_text=True)
     wl['B1'] = id_  # o código também numa célula fixa, para a comparação achar
+    wl['B2'] = conta  # o token da conta (a comparação usa a do retrato; este é só para consulta)
     wl.column_dimensions['B'].hidden = True
     wl.protection.sheet = True
     wb.save(arq)
@@ -206,6 +211,7 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas):
 def main():
     logging.basicConfig(format='%(message)s', level=logging.INFO)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--conta', default='', help='nome do token no ml-tokens (vazio = o padrão do ml-app)')
     ap.add_argument('--status', default='active,paused,under_review,inactive')
     ap.add_argument('--tipo', default='', help='gold_special,gold_pro (vazio = os dois)')
     ap.add_argument('--envio', default='', help='full,normal (vazio = os dois)')
@@ -220,9 +226,12 @@ def main():
     if not status and not ids:
         raise SystemExit('Escolha ao menos um status')
     trava = ml.travar_busca()  # noqa: F841
-    c = ml.MLClient()
-    seller = ml.read_tokens().get('user_id') or c.get('/users/me')['id']
+    conta = args.conta.strip() or ml.token_padrao()
+    c = ml.MLClient(token=conta)
+    rotulo = contas.rotulo(conta)  # apelido da conta no ML (o mesmo do Férias)
+    log.info(f'Conta {rotulo} (token {conta})')
     try:
+        seller = ml.read_tokens(conta).get('user_id') or c.get('/users/me')['id']
         anuncios, produtos = coletar(c, seller, status, tipos, envios, ids)
     except KeyboardInterrupt:
         log.warning('Parado: nada foi gravado.')
@@ -240,11 +249,12 @@ def main():
     SAIDAS.mkdir(parents=True, exist_ok=True)
     arq = SAIDAS / f'mudanca-{datetime.now():%Y-%m-%d_%H%M}.xlsx'
     escolhidas = [k for k in args.colunas.split(',') if k in OPCIONAIS]
-    planilha(id_, anuncios, produtos, filtros, arq, escolhidas)
-    gravar_json(DADOS / f'retrato-{id_}.json', {'id': id_, 'gerado': agora(), 'filtros': filtros, 'planilha': arq.name,
+    planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo)
+    da_conta = {'conta': conta, 'conta_rotulo': rotulo, 'user_id': seller}
+    gravar_json(DADOS / f'retrato-{id_}.json', {'id': id_, 'gerado': agora(), 'filtros': filtros, 'planilha': arq.name, **da_conta,
                                                 'colunas': escolhidas,
                                                 'anuncios': anuncios, 'produtos': produtos})
-    gravar_json(DADOS / 'ultimo-download.json', {'id': id_, 'gerado': agora(), 'filtros': filtros, 'planilha': arq.name,
+    gravar_json(DADOS / 'ultimo-download.json', {'id': id_, 'gerado': agora(), 'filtros': filtros, 'planilha': arq.name, **da_conta,
                                                  'anuncios': len(anuncios), 'produtos': len(produtos),
                                                  'editaveis_status': sum(a['status'] in EDITAVEL_STATUS for a in anuncios.values())})
     log.info(f'Planilha: {arq.name} ({len(anuncios)} anúncios, {len(produtos)} produtos) · requisições: {c.contagem["requisicoes"]}')

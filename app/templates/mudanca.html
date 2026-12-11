@@ -27,8 +27,12 @@
 
         <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <h2 class="text-lg font-semibold text-gray-200">1. Baixar a planilha</h2>
-            <p class="text-sm text-gray-400 mt-1">Como no painel do ML: escolha os anúncios e as colunas, baixe, edite as colunas verdes (status e preço por anúncio; SKU, estoque local e prazo por produto) e envie de volta. Coluna desmarcada não vai para a planilha e não é comparada.</p>
+            <p class="text-sm text-gray-400 mt-1">Como no painel do ML: escolha os anúncios e as colunas, baixe, edite as colunas verdes (status e preço por anúncio; SKU, estoque local e prazo por produto) e envie de volta. Coluna desmarcada não vai para a planilha e não é comparada. A planilha guarda a conta: as mudanças voltam sempre para ela.</p>
             <div class="flex flex-wrap gap-x-8 gap-y-3 mt-4" id="filtrosMudanca">
+                <fieldset><legend class="text-xs uppercase tracking-wide text-gray-500 mb-1">Conta</legend>
+                    <select id="contaMudanca" aria-label="Conta do ML" class="bg-gray-900 border border-gray-700 focus:border-blue-500 focus:outline-none rounded-lg py-1 px-2 text-sm text-gray-100">
+                        <option value="">carregando...</option>
+                    </select></fieldset>
                 <fieldset><legend class="text-xs uppercase tracking-wide text-gray-500 mb-1">Status</legend>
                     <div class="flex flex-wrap gap-3">
                         <label class="flex items-center gap-1.5 text-sm text-gray-300 cursor-pointer"><input type="checkbox" name="status" value="active" checked class="w-4 h-4 accent-blue-500"> Ativo</label>

@@ -100,6 +100,8 @@ def _passos(tipo, opcoes):
                 ('Atualizando o novo e o original na margem', lambda: ['-m', 'app.ferramentas.clonar.margem'])]
     if tipo == 'mudanca_baixar':
         args = ['-m', 'app.ferramentas.mudanca.baixar', '--status', opcoes['status']]
+        if opcoes.get('conta'):
+            args += ['--conta', opcoes['conta']]
         if opcoes.get('colunas'):
             args += ['--colunas', opcoes['colunas']]
         if opcoes.get('tipos'):

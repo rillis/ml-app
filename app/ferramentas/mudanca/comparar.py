@@ -2,7 +2,7 @@
 
 Uso:  python -m app.ferramentas.mudanca.comparar caminho/da/planilha.xlsx
 
-Só entra no plano o que é diferente do retrato do download, nas colunas editáveis. Valor inválido vira erro
+O plano leva a conta do download (a gravação vai sempre para ela). Só entra no plano o que é diferente do retrato do download, nas colunas editáveis. Valor inválido vira erro
 da linha (não entra). O plano fica em data/mudanca/plano-<id>.json e também volta para o site.
 """
 import argparse
@@ -11,8 +11,8 @@ import re
 
 from openpyxl import load_workbook
 
-from app.ferramentas.mudanca import (COLS_ANUNCIOS, COLS_PRODUTOS, DADOS, EDITAVEL_STATUS, FIXAS, PRAZO_MAX, STATUS, agora, gravar_json,
-                     retrato)
+from app.ferramentas.mudanca import (COLS_ANUNCIOS, COLS_PRODUTOS, DADOS, EDITAVEL_STATUS, FIXAS, PRAZO_MAX, STATUS, agora, conta_de,
+                     gravar_json, retrato)
 
 DE_STATUS = {v.lower(): k for k, v in STATUS.items()}
 
@@ -139,6 +139,7 @@ def comparar(arq):
             avisos.append(f'{up}: o Estoque Full não muda por aqui; ignorei')
 
     plano = {'id': id_, 'criado': agora(), 'download': r['gerado'], 'filtros': r['filtros'], 'planilha': r['planilha'],
+             'conta': conta_de(r), 'conta_rotulo': r.get('conta_rotulo') or conta_de(r), 'user_id': r.get('user_id'),
              'mudancas': mudancas, 'erros': erros, 'avisos': avisos,
              'contagem': {c: sum(m['campo'] == c for m in mudancas) for c in ('preco', 'status', 'sku', 'estoque_local', 'prazo')}}
     gravar_json(DADOS / f'plano-{id_}.json', plano)

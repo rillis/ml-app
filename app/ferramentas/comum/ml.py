@@ -35,13 +35,14 @@ MAX_RPS = float(ENV.get('ML_MAX_RPS') or '2')
 log = logging.getLogger('margem.ml')  # filho do log da coleta: os avisos vão para o margem.log
 
 
-def read_tokens():
-    """{'token', 'user_id', 'expira_em'} do ml-tokens."""
-    return _ml.ler_token()
+def read_tokens(nome=None):
+    """{'token', 'user_id', 'expira_em'} do ml-tokens. nome=None: o token padrão (ML_TOKEN_NOME)."""
+    return _ml.ler_token(nome)
 
 
 ping_token = _ml.ping_token
 estado_token = _ml.estado_token
+token_padrao = _ml.token_padrao
 
 
 def travar_busca():
@@ -76,5 +77,6 @@ def titulo_de(body):
 class MLClient(_ml.MLClient):
     """Cliente único do ml-app (app/ml.py) com o limite de requisições por segundo das ferramentas (ML_MAX_RPS)."""
 
-    def __init__(self, max_rps=MAX_RPS):
-        super().__init__(rps=max_rps, log_=log)
+    def __init__(self, max_rps=MAX_RPS, token=None):
+        """token: nome do token no ml-tokens (None = o padrão; a Mudança usa o da conta escolhida)."""
+        super().__init__(rps=max_rps, log_=log, token=token)

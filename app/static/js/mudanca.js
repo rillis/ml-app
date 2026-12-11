@@ -29,14 +29,29 @@ async function carregarMudanca() {
         ML.toast(e.message, 'erro');
         return;
     }
+    renderContas();
     renderMudanca();
+}
+
+// Conta do download, do plano ou do resultado (os antigos, sem conta, eram da conta padrão)
+const nomeConta = d => d.conta_rotulo || (mudanca.contas || []).find(c => c.conta === (d.conta || mudanca.conta_padrao))?.rotulo || d.conta || mudanca.conta_padrao || '';
+
+function renderContas() {
+    const sel = $('#contaMudanca');
+    const atual = sel.value || mudanca.download?.conta || mudanca.conta_padrao;
+    const lista = mudanca.contas || [];
+    sel.innerHTML = lista.length
+        ? lista.map(c => `<option value="${esc(c.conta)}" ${c.invalido ? 'disabled' : ''}>${esc(c.rotulo)}${c.rotulo !== c.conta ? ` (${esc(c.conta)})` : ''}${c.invalido ? ' · reautorizar' : ''}</option>`).join('')
+        : '<option value="">nenhuma conta no ml-tokens</option>';
+    if (lista.some(c => c.conta === atual && !c.invalido)) sel.value = atual;
+    if (mudanca.aviso_contas) ML.toast(mudanca.aviso_contas, 'aviso');
 }
 
 function renderMudanca() {
     if (!mudanca) return;
     const d = mudanca.download;
     $('#infoMudancaDownload').innerHTML = d
-        ? `Última: ${quando(d.gerado)} · ${d.anuncios} anúncios, ${d.produtos} produtos · ${esc(d.filtros)} · <a class="text-blue-400 hover:text-blue-300" href="${urlPlanilha('mudanca', d.planilha)}">⬇️ ${esc(d.planilha)}</a>`
+        ? `Última: ${quando(d.gerado)} · conta <strong class="text-gray-200">${esc(nomeConta(d))}</strong> · ${d.anuncios} anúncios, ${d.produtos} produtos · ${esc(d.filtros)} · <a class="text-blue-400 hover:text-blue-300" href="${urlPlanilha('mudanca', d.planilha)}">⬇️ ${esc(d.planilha)}</a>`
         : 'Nenhuma planilha baixada ainda.';
 
     const p = mudanca.plano;
@@ -46,7 +61,7 @@ function renderMudanca() {
     const r = mudanca.resultado && mudanca.resultado.id === p.id && (mudanca.resultado.aplicado || '') >= p.criado ? mudanca.resultado : null;
     const muds = r ? r.mudancas : p.mudancas;
     const cont = Object.entries(p.contagem).filter(([, n]) => n).map(([c, n]) => `${n} ${CAMPO_MUDANCA[c].toLowerCase()}`).join(' · ');
-    $('#infoPlanoMudanca').innerHTML = `Planilha de ${quando(p.download)} enviada ${quando(p.criado)} · `
+    $('#infoPlanoMudanca').innerHTML = `Conta <strong class="text-gray-200">${esc(nomeConta(p))}</strong> · planilha de ${quando(p.download)} enviada ${quando(p.criado)} · `
         + (p.mudancas.length ? `<strong class="text-gray-200">${p.mudancas.length} mudança${p.mudancas.length > 1 ? 's' : ''}</strong> (${cont})` : 'nenhuma mudança')
         + (r ? ` · aplicado ${quando(r.aplicado)}: ${r.contagem.ok} gravadas, ${r.contagem.pulado} puladas, ${r.contagem.erro} com erro${r.contagem.conferir ? `, ${r.contagem.conferir} para conferir` : ''}` : '');
     const aplicar = $('#btnMudancaAplicar');
@@ -75,7 +90,11 @@ function renderMudanca() {
 
 function baixarMudanca() {
     const marcados = nome => $$(`input[name="${nome}"]:checked`).map(c => c.value);
-    const dados = { tipo: 'mudanca_baixar', status: marcados('status'), tipos: marcados('tipos'), envios: marcados('envios'), colunas: marcados('colunas') };
+    const dados = { tipo: 'mudanca_baixar', conta: $('#contaMudanca').value, status: marcados('status'), tipos: marcados('tipos'), envios: marcados('envios'), colunas: marcados('colunas') };
+    if (!dados.conta) {
+        ML.toast('Escolha a conta.', 'aviso');
+        return;
+    }
     if (!dados.status.length || !dados.tipos.length || !dados.envios.length) {
         ML.toast('Marque ao menos uma opção em Status, Tipo e Envio.', 'aviso');
         return;
@@ -108,7 +127,7 @@ async function enviarMudanca(e) {
 async function aplicarMudanca() {
     const p = mudanca?.plano;
     if (!p) return;
-    const ok = await ML.confirmar(`Gravar ${p.mudancas.length} mudança${p.mudancas.length > 1 ? 's' : ''} no ML? Antes de cada uma, confere se o valor ainda é o do download.`,
+    const ok = await ML.confirmar(`Gravar ${p.mudancas.length} mudança${p.mudancas.length > 1 ? 's' : ''} na conta ${nomeConta(p)}? Antes de cada uma, confere se o valor ainda é o do download.`,
         { titulo: 'Aplicar mudanças', textoConfirmar: 'Aplicar' });
     if (ok) iniciarJob({ tipo: 'mudanca_aplicar', plano: p.id });
 }

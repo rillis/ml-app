@@ -19,6 +19,7 @@ from app.ferramentas.comum import ml
 from app.ferramentas.comum.env import PARTES_META, gravar_env, ler_env, margem_meta, partes_meta
 from app.ferramentas.comum.tabela import APELIDOS, PASTA as TABELAS, PRECOS, Tabela, carregar_apelidos, carregar_precos
 from app.ferramentas.margem import custo as margem_custo
+from app.ferias import contas as ml_contas
 
 log = logging.getLogger('web')
 BASE = ml.BASE
@@ -241,7 +242,14 @@ def criar_blueprint():
             cols = [x for x in (c.get('colunas') or []) if x in mudanca.OPCIONAIS]
             if not set(cols) & {'status', 'preco', 'sku', 'estoque_local', 'prazo'}:
                 return _erro('Escolha ao menos uma coluna alterável')
-            opcoes = {'status': ','.join(status), 'tipos': ','.join(tipos if len(tipos) < 2 else []),
+            conta = str(c.get('conta') or '').strip() or ml.token_padrao()
+            lista, _ = ml_contas.listar()
+            escolhida = next((x for x in lista if x['conta'] == conta), None)
+            if not escolhida:
+                return _erro(f'Conta {conta} não está no ml-tokens')
+            if escolhida['invalido']:
+                return _erro(f'O token da conta {escolhida["rotulo"]} precisa ser reautorizado')
+            opcoes = {'conta': conta, 'status': ','.join(status), 'tipos': ','.join(tipos if len(tipos) < 2 else []),
                       'envios': ','.join(envios if len(envios) < 2 else []), 'colunas': ','.join(cols)}
         elif tipo == 'mudanca_aplicar':
             plano = mudanca.ler_json(mudanca.DADOS / 'ultimo-plano.json')
@@ -321,7 +329,9 @@ def criar_blueprint():
         resultado = mudanca.ler_json(d / 'ultimo-resultado.json')
         if plano and resultado and resultado.get('id') == plano.get('id') and resultado.get('aplicado', '') >= plano.get('criado', ''):
             plano['aplicado'] = resultado['aplicado']  # o plano já foi aplicado: não oferecer de novo
-        return jsonify({'download': mudanca.ler_json(d / 'ultimo-download.json'), 'plano': plano, 'resultado': resultado})
+        lista, aviso = ml_contas.listar()
+        return jsonify({'download': mudanca.ler_json(d / 'ultimo-download.json'), 'plano': plano, 'resultado': resultado,
+                        'contas': lista, 'conta_padrao': ml.token_padrao(), 'aviso_contas': aviso})
 
     @app.get('/ferramentas/api/mudanca/anotacoes')
     def api_mudanca_anotacoes():

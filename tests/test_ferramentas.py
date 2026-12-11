@@ -115,3 +115,39 @@ def test_anotacoes_da_mudanca(cliente):
     assert cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': 'x' * 100_001}).status_code == 400
     assert cliente.put('/ferramentas/api/mudanca/anotacoes', json={'texto': ''}).status_code == 200
     assert cliente.get('/ferramentas/api/mudanca/anotacoes').get_json()['texto'] == ''
+
+
+def test_mudanca_baixar_passa_a_conta():
+    args = jobs._passos('mudanca_baixar', {'status': 'active', 'conta': 'conta-b'})[0][1]()
+    assert args[args.index('--conta') + 1] == 'conta-b'
+
+
+def test_mudanca_baixar_conta_fora_do_ml_tokens(cliente):
+    r = cliente.post('/ferramentas/api/job', json={'tipo': 'mudanca_baixar', 'conta': 'conta-b', 'status': ['active'],
+                                                   'tipos': ['gold_pro'], 'envios': ['full'], 'colunas': ['preco']})
+    assert r.status_code == 400 and 'conta-b' in r.get_json()['erro']
+
+
+def test_mudanca_plano_leva_a_conta_do_download(cliente):
+    from app.ferramentas import mudanca
+    from app.ferramentas.mudanca import baixar, comparar
+    anuncios = {'MLB0000000001': {'codigo': 'MLB0000000001', 'up': 'MLBU1', 'sku': 'ABC-001', 'titulo': 'Teste', 'tipo': 'Premium',
+                                  'full': False, 'status': 'active', 'preco': 10.0, 'catalogo': False, 'tem_up': True}}
+    produtos = {'MLBU1': {'up': 'MLBU1', 'anuncios': ['MLB0000000001'], 'titulo': 'Teste', 'full': False, 'estoque_full': 0,
+                          'sku': 'ABC-001', 'estoque_local': 5, 'prazo': None, 'tem_up': True}}
+    arq = mudanca.DADOS / 'teste-conta.xlsx'
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    baixar.planilha('1', anuncios, produtos, 'teste', arq, mudanca.OPCIONAIS, 'conta-b', 'LOJA B')
+    mudanca.gravar_json(mudanca.DADOS / 'retrato-1.json', {'id': '1', 'gerado': 'x', 'filtros': 'teste', 'planilha': arq.name,
+                                                          'conta': 'conta-b', 'conta_rotulo': 'LOJA B', 'user_id': 123,
+                                                          'anuncios': anuncios, 'produtos': produtos})
+    from openpyxl import load_workbook
+    wb = load_workbook(arq)
+    assert wb['Leia-me']['B2'].value == 'conta-b'
+    wb['Anúncios']['H2'] = 12  # preço
+    wb.save(arq)
+    plano = comparar.comparar(arq)
+    assert (plano['conta'], plano['conta_rotulo'], plano['user_id']) == ('conta-b', 'LOJA B', 123)
+    assert [m['campo'] for m in plano['mudancas']] == ['preco']
+    assert mudanca.conta_de({}) == ''  # sem conta no retrato (antigo): o token padrão, vazio nos testes
+    arq.unlink()
