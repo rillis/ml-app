@@ -21,6 +21,8 @@ const ETAPAS = {
 const TAG = 'text-xs font-semibold px-2 py-0.5 rounded-md';
 const COR = {
     nf: 'bg-amber-900/40 text-amber-300',
+    gerando: 'bg-sky-900/40 text-sky-300',
+    etiqueta: 'bg-violet-900/40 text-violet-300',
     pronta: 'bg-emerald-900/40 text-emerald-300',
     b2b: 'bg-blue-900/40 text-blue-300',
     proc: 'bg-gray-700 text-gray-300',
@@ -28,11 +30,20 @@ const COR = {
     aviso: 'bg-amber-900/30 text-amber-200 border border-amber-800',
 };
 
+// situação da venda na lista: [texto da tag, cor]
+const SITUACAO = {
+    nf_pendente: ['Aguardando NF', COR.nf],
+    gerando_nf: ['Gerando NF…', COR.gerando],
+    aguardando_etiqueta: ['Aguardando etiqueta', COR.etiqueta],
+    pronta: ['Pronta para imprimir', COR.pronta],
+};
+
 let vendas = [];
 const bloqueada = (v) => v.em_processamento || v.sem_dados_fiscais;
 const marcadas = new Set();
 let jaCarregou = false;
 let pollJob = null;
+let cancelando = null; // id do lote com cancelamento pedido
 const retentando = new Set(); // vendas com pedido de nova tentativa ainda não atendido pelo worker
 
 function el(tag, attrs = {}, ...filhos) {
@@ -52,7 +63,7 @@ function el(tag, attrs = {}, ...filhos) {
 const alerta = (tipo, texto) => el('div', { class: `rounded-lg px-3 py-2 my-2 text-sm ${COR[tipo]}` }, texto);
 
 // rota[&parâmetros]: 'vendas&atualizar=1' vira GET /etiquetas/api/vendas?atualizar=1
-const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
+const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', emitir: 'api/emitir', cancelar: 'api/job/cancelar', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
 async function api(rota, opcoes = {}) {
     const [nome, ...extra] = rota.split('&');
     const r = await fetch('/etiquetas/' + ROTAS[nome] + (extra.length ? '?' + extra.join('&') : ''), {
@@ -93,24 +104,41 @@ async function carregarVendas(forcar = false) {
     desenharLista();
 }
 
-function desenharLista() {
-    const semFiscal = vendas.filter((v) => v.sem_dados_fiscais).length;
-    const nf = vendas.filter((v) => v.situacao === 'nf_pendente').length - semFiscal;
-    const prontas = vendas.length - nf - semFiscal;
-    const chip = 'px-3 py-1.5 rounded-full text-sm font-semibold';
-    $('#resumo').replaceChildren(...[
-        el('span', { class: `${chip} ${COR.nf}` }, `${nf} aguardando NF`),
-        el('span', { class: `${chip} ${COR.pronta}` }, prontas === 1 ? '1 pronta para imprimir' : `${prontas} prontas para imprimir`),
-        semFiscal ? el('span', { class: `${chip} ${COR.erro}` }, `${semFiscal} sem dados fiscais`) : null,
-    ].filter(Boolean));
+// Filtro pelos chips do resumo: null mostra todas.
+let filtro = null;
+const categoria = (v) => (v.sem_dados_fiscais ? 'sem_fiscal' : v.situacao);
+const visiveis = () => (filtro ? vendas.filter((v) => categoria(v) === filtro) : vendas);
 
-    $('#lista').replaceChildren(...vendas.map((v) => {
+function desenharLista() {
+    const conta = (c) => vendas.filter((v) => categoria(v) === c).length;
+    if (filtro && !conta(filtro)) filtro = null;
+    const chips = [
+        ['sem_fiscal', COR.erro, (n) => `${n} sem dados fiscais`],
+        ['nf_pendente', COR.nf, (n) => `${n} aguardando NF`],
+        ['gerando_nf', COR.gerando, (n) => `${n} gerando NF…`],
+        ['aguardando_etiqueta', COR.etiqueta, (n) => `${n} aguardando etiqueta`],
+        ['pronta', COR.pronta, (n) => (n === 1 ? '1 pronta para imprimir' : `${n} prontas para imprimir`)],
+    ];
+    $('#resumo').replaceChildren(...chips.map(([c, cor, texto]) => {
+        const n = conta(c);
+        if (c === 'sem_fiscal' && !n) return null;
+        const ativo = filtro === c;
+        return el('button', {
+            type: 'button', disabled: !n, 'aria-pressed': ativo ? 'true' : 'false',
+            title: ativo ? 'Mostrar todas' : 'Mostrar só estas',
+            class: `px-3 py-1.5 rounded-full text-sm font-semibold transition ${cor} `
+                + (ativo ? 'ring-2 ring-gray-200' : filtro ? 'opacity-40 hover:opacity-80' : 'hover:brightness-125')
+                + ' disabled:cursor-default disabled:hover:brightness-100',
+            onclick: () => { filtro = ativo ? null : c; desenharLista(); },
+        }, texto(n), ativo ? ' ✕' : '');
+    }).filter(Boolean));
+
+    $('#lista').replaceChildren(...visiveis().map((v) => {
         const id = String(v.venda);
         const travada = bloqueada(v);
         const check = el('input', { type: 'checkbox', class: 'w-5 h-5 mt-0.5 accent-blue-500', disabled: travada });
         check.checked = marcadas.has(id) && !travada;
         check.addEventListener('change', () => { check.checked ? marcadas.add(id) : marcadas.delete(id); atualizarBarra(); });
-        const nfPendente = v.situacao === 'nf_pendente';
         const card = el('div', { class: 'bg-gray-800 border rounded-xl p-4 flex gap-3 ' + (v.em_processamento ? 'border-gray-700 opacity-50' : travada ? 'border-red-900' : 'border-gray-700 cursor-pointer hover:border-gray-500 transition-colors') },
             check,
             el('div', { class: 'flex-1 min-w-0' },
@@ -127,7 +155,7 @@ function desenharLista() {
                     v.sem_dados_fiscais
                         ? [el('span', { class: `${TAG} ${COR.erro}` }, 'Anúncio sem dados fiscais'),
                             el('a', { class: 'text-xs font-semibold text-red-300 hover:text-red-200 underline', href: urlFiscal(v), target: '_blank', rel: 'noopener' }, 'Corrigir ↗')]
-                        : el('span', { class: `${TAG} ${nfPendente ? COR.nf : COR.pronta}` }, nfPendente ? 'Aguardando NF' : 'Pronta para imprimir'),
+                        : el('span', { class: `${TAG} ${(SITUACAO[v.situacao] || SITUACAO.pronta)[1]}` }, (SITUACAO[v.situacao] || SITUACAO.pronta)[0]),
                     v.b2b ? el('span', { class: `${TAG} ${COR.b2b}` }, 'B2B') : null,
                     v.em_processamento ? el('span', { class: `${TAG} ${COR.proc}` }, 'Em processamento') : null,
                     el('span', { class: 'text-xs text-gray-500' }, 'vendida ' + horaCurta(v.data)))),
@@ -143,7 +171,8 @@ function desenharLista() {
     atualizarBarra();
 }
 
-const selecionaveis = () => vendas.filter((v) => !bloqueada(v));
+const selecionaveis = () => visiveis().filter((v) => !bloqueada(v));
+const paraEmitir = () => selecionadas().filter((v) => v.situacao === 'nf_pendente');
 const selecionadas = () => selecionaveis().filter((v) => marcadas.has(String(v.venda)));
 
 function atualizarBarra() {
@@ -154,6 +183,10 @@ function atualizarBarra() {
     $('#selecionadas').textContent = sel.length ? `${sel.length} selecionada(s)` : '';
     $('#btnProcessar').textContent = sel.length ? `Processar ${sel.length}` : 'Processar';
     $('#btnProcessar').disabled = sel.length === 0 || pollJob !== null;
+    const emitir = paraEmitir().length;
+    $('#btnEmitir').textContent = emitir ? `Emitir ${emitir}` : 'Emitir';
+    $('#btnEmitir').disabled = emitir === 0;
+    $('#btnEmitir').title = 'Só pede a NF das selecionadas que estão aguardando NF, sem processar';
 }
 
 $('#checkTodas').addEventListener('change', (e) => {
@@ -164,16 +197,54 @@ $('#btnAtualizar').addEventListener('click', () => { carregarVendas(true); carre
 
 // ------------------------------------------------------------------ processar
 
+let modoConfirmar = 'processar';
+
+function abrirConfirmar(modo, titulo, texto, botao) {
+    modoConfirmar = modo;
+    $('#confirmarTitulo').textContent = titulo;
+    $('#confirmarTexto').textContent = texto;
+    $('#btnConfirmar').textContent = botao;
+    $('#btnConfirmar').classList.remove('hidden');
+    abrir('#modalConfirmar');
+}
+
 $('#btnProcessar').addEventListener('click', () => {
     const sel = selecionadas();
     const nf = sel.filter((v) => v.situacao === 'nf_pendente').length;
-    $('#confirmarTexto').textContent =
+    abrirConfirmar('processar', 'Processar vendas?',
         `${sel.length} venda(s): ${nf} NF-e serão emitidas (não dá para desfazer) e ` +
-        `${sel.length} etiqueta(s) serão baixadas, marcando como impressas no Mercado Livre.`;
-    abrir('#modalConfirmar');
+        `${sel.length} etiqueta(s) serão baixadas, marcando como impressas no Mercado Livre.`, 'Processar');
 });
 
+$('#btnEmitir').addEventListener('click', () => {
+    const n = paraEmitir().length;
+    abrirConfirmar('emitir', 'Emitir NF-e?',
+        `${n} NF-e serão pedidas ao Mercado Livre (não dá para desfazer). Só a nota: nenhuma etiqueta é baixada ` +
+        'e nada fica marcado como impresso. As vendas passam para "Gerando NF…" e, autorizadas, para ' +
+        '"Aguardando etiqueta" ou "Prontas para imprimir".', 'Emitir');
+});
+
+async function confirmarEmitir() {
+    const ids = paraEmitir().map((v) => String(v.venda));
+    const r = await api('emitir', { method: 'POST', body: JSON.stringify({ vendas: ids }) });
+    const erros = r.resultado.filter((x) => !x.ok);
+    carregarVendas(true);
+    if (!erros.length) { fechar('#modalConfirmar'); return; }
+    const ok = r.resultado.length - erros.length;
+    $('#btnConfirmar').classList.add('hidden');
+    $('#confirmarTexto').replaceChildren(
+        el('p', {}, ok ? `${ok} NF-e pedida(s). Estas deram erro:` : 'Nenhuma NF-e foi pedida:'),
+        ...erros.map((x) => alerta('erro', `${x.comprador} (venda ${x.venda}): ${x.erro}`)));
+}
+
 $('#btnConfirmar').addEventListener('click', async () => {
+    if (modoConfirmar === 'emitir') {
+        $('#btnConfirmar').disabled = true;
+        try { await confirmarEmitir(); }
+        catch (err) { $('#confirmarTexto').replaceChildren(alerta('erro', err.message)); }
+        finally { $('#btnConfirmar').disabled = false; }
+        return;
+    }
     const ids = selecionadas().map((v) => String(v.venda));
     $('#btnConfirmar').disabled = true;
     try {
@@ -192,6 +263,8 @@ $('#btnConfirmar').addEventListener('click', async () => {
 
 const SITUACAO_PERS = {
     nf_pendente: ['emite a NF', COR.nf],
+    gerando_nf: ['NF em autorização · imprime', COR.gerando],
+    aguardando_etiqueta: ['NF autorizada · imprime', COR.etiqueta],
     pronta: ['NF emitida · imprime', COR.pronta],
     impressa: ['já impressa · reimprime', COR.b2b],
 };
@@ -316,8 +389,33 @@ function mostrarJob(job) {
         v.erro ? el('div', { class: 'text-sm text-red-400 mt-1 ml-8' }, v.erro) : null,
         v.etapa === 'erro' ? botaoRetentar(job, v) : null,
     )));
+    const btn = $('#btnCancelarLote');
+    btn.classList.toggle('hidden', job.status === 'gerando');
+    btn.disabled = cancelando === job.id;
+    btn.textContent = cancelando === job.id ? 'Cancelando…' : 'Cancelar processamento';
     abrir('#modalProcessando');
 }
+
+$('#btnCancelarLote').addEventListener('click', () => {
+    $('#cancelarErro').replaceChildren();
+    abrir('#modalCancelar');
+});
+
+$('#btnConfirmarCancelar').addEventListener('click', async () => {
+    const b = $('#btnConfirmarCancelar');
+    b.disabled = true;
+    try {
+        await api('cancelar', { method: 'POST', body: '{}' });
+        const job = await api('job').catch(() => null);
+        cancelando = job ? job.id : null;
+        fechar('#modalCancelar');
+        if (job) mostrarJob(job);
+    } catch (err) {
+        $('#cancelarErro').replaceChildren(alerta('erro', err.message));
+    } finally {
+        b.disabled = false;
+    }
+});
 
 function iniciarPoll() {
     if (pollJob) return;
@@ -340,8 +438,15 @@ async function verificarJob() {
         iniciarPoll();
         return;
     }
+    const acompanhava = pollJob !== null;
     pararPoll();
     fechar('#modalProcessando');
+    fechar('#modalCancelar');
+    if (job.status === 'cancelado' && acompanhava) {
+        cancelando = null;
+        carregarVendas(true);
+        carregarHistorico();
+    }
     if (job.status === 'concluido' && !job.visto) {
         mostrarResultado(job.resultado || {}, job);
         carregarVendas(true);
@@ -492,15 +597,16 @@ function desenharHistorico() {
     const botao = CLASSE_BOTAO.replace('py-2 px-4', 'py-1.5 px-3 text-sm');
     box.replaceChildren(...lotes.map(({ h, achadas }) => {
         const linha = `${h.vendas.length} venda(s)` + (h.vendas.some((v) => v.nf) ? ' · NF ' + faixasNf(h.vendas.map((v) => v.nf)) : '');
-        return el('div', { class: 'bg-gray-800 border rounded-xl px-4 py-3 ' + (achadas.length ? 'border-blue-500' : 'border-gray-700') },
+        return el('div', { class: 'bg-gray-800 border rounded-xl px-4 py-3 ' + (achadas.length ? 'border-blue-500' : 'border-gray-700') + (h.cancelado ? ' opacity-70' : '') },
             el('div', { class: 'flex flex-wrap sm:flex-nowrap justify-between items-center gap-2' },
                 el('div', { class: 'min-w-0' },
-                    el('div', {}, horaCurta(h.criado_em)),
+                    el('div', { class: 'flex items-center gap-2' }, horaCurta(h.criado_em),
+                        h.cancelado ? el('span', { class: `${TAG} ${COR.erro}` }, 'Cancelado') : null),
                     el('div', { class: 'text-sm text-gray-400 truncate', title: linha }, linha)),
                 el('div', { class: 'flex flex-wrap sm:flex-nowrap gap-2 sm:shrink-0' },
                     h.danfe ? el('a', { class: botao, href: urlArquivo(h.pasta, h.danfe) }, '⬇ DANFEs') : null,
                     h.etiquetas ? el('a', { class: botao, href: urlArquivo(h.pasta, h.etiquetas) }, '⬇ Etiquetas') : null,
-                    el('button', { type: 'button', class: botao, onclick: () => mostrarResultado(h) }, 'Ver mensagem'))),
+                    h.cancelado ? null : el('button', { type: 'button', class: botao, onclick: () => mostrarResultado(h) }, 'Ver mensagem'))),
             achadas.length ? el('ul', { class: 'mt-2 pt-2 border-t border-gray-700 text-sm space-y-0.5' }, achadas.map((v) => el('li', {},
                 el('span', { class: 'text-blue-300 font-semibold' }, `→ ${v.comprador}`),
                 el('span', { class: 'text-gray-400' }, ` · venda ${v.venda}` + (v.nf ? ` · NF ${v.nf}` : ''))))) : null,

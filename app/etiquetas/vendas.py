@@ -7,7 +7,10 @@ from app.etiquetas import config, estado
 from app.etiquetas.ml import MLError
 
 NF_PENDENTE = 'nf_pendente'
+GERANDO_NF = 'gerando_nf'                    # NF pedida, esperando a SEFAZ autorizar
+AGUARDANDO_ETIQUETA = 'aguardando_etiqueta'  # NF autorizada, o ML ainda não liberou a etiqueta
 PRONTA = 'pronta'
+NOTA_RECUSADA = ('canceled', 'rejected', 'error', 'denied')
 IMPRESSA = 'impressa'  # só no lote personalizado: a etiqueta já saiu e vai ser reimpressa
 SUBSTATUS = {'invoice_pending': NF_PENDENTE, 'ready_to_print': PRONTA}
 MAX_PERSONALIZADO = 100
@@ -69,6 +72,8 @@ def ja_processadas():
     if config.OUTPUT_DIR.exists():
         for pasta in config.OUTPUT_DIR.iterdir():
             r = estado.ler_json(pasta / 'resultado.json') or {}
+            if r.get('cancelado'):  # lote cancelado: as vendas voltam para a lista
+                continue
             ids.update(str(v['venda']) for v in r.get('vendas') or [])
     return ids
 
@@ -104,6 +109,7 @@ def listar(ml, dias=None):
         if str(p0.get('pack_id') or p0['id']) in processadas:
             continue
         vendas.append(_montar(pedidos, envio_id, e, situacao))
+    _marcar_nf(ml, vendas)
     _marcar_fiscais(ml, vendas)
     vendas.sort(key=lambda v: v['data'])
     return vendas
@@ -133,6 +139,26 @@ def _montar(pedidos, envio_id, e, situacao):
             for p in pedidos for it in p['order_items']
         ],
     }
+
+
+def _situacao_nf(ml, v):
+    """Envio ainda em invoice_pending: separa quem não tem NF, quem tem NF em autorização e quem
+    já tem NF autorizada esperando o ML liberar a etiqueta."""
+    try:
+        for oid in v['pedidos']:
+            nota = ml.get_or_none(f'/users/{ml.uid}/invoices/orders/{oid}')
+            if nota and nota.get('status') not in NOTA_RECUSADA:
+                return AGUARDANDO_ETIQUETA if nota.get('status') == 'authorized' else GERANDO_NF
+    except MLError:  # na dúvida fica como aguardando NF; o processamento confere de novo
+        pass
+    return NF_PENDENTE
+
+
+def _marcar_nf(ml, vendas):
+    pend = [v for v in vendas if v['situacao'] == NF_PENDENTE]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for v, situacao in zip(pend, pool.map(lambda v: _situacao_nf(ml, v), pend)):
+            v['situacao'] = situacao
 
 
 def _marcar_fiscais(ml, vendas):
@@ -208,5 +234,6 @@ def buscar(ml, codigos_):
         elif v['envio_id'] not in vistas:  # pacote e pedido do mesmo pacote: entra uma vez
             vistas.add(v['envio_id'])
             vendas.append(v)
+    _marcar_nf(ml, vendas)
     _marcar_fiscais(ml, vendas)
     return vendas, problemas

@@ -123,6 +123,8 @@ class _MLBusca:
             return {'orders': [{'id': 11}, {'id': 12}]} if cod == '99' else None
         if tipo == 'orders':
             return self.PEDIDOS.get(int(cod))
+        if tipo == 'users':  # nota do pedido: nenhuma
+            return None
         return {'status': True}  # can_invoice
 
     def get(self, caminho, params=None):
@@ -143,3 +145,83 @@ def test_lote_personalizado_busca_pelos_codigos():
     assert [(v['venda'], v['pedidos'], v['situacao']) for v in achadas] == [
         (99, [11, 12], 'impressa'), (20, [20], 'nf_pendente')]
     assert [p['codigo'] for p in problemas] == ['30', '777777']
+
+
+def test_cancelar_lote_no_meio(monkeypatch):
+    import threading
+    import time as _time
+
+    import pytest
+
+    from app.etiquetas import processamento, vendas
+
+    monkeypatch.setattr(config, 'INTERVALO_CONSULTA', 30)  # o cancelamento não espera a próxima consulta
+    venda = lambda n: {'venda': n, 'pedidos': [f'p{n}'], 'envio_id': f'p{n}', 'comprador': 'X', 'apelido': 'x',
+                       'itens': [], 'total': 1}
+    processamento.estado.apagar('job')
+    processamento.criar([venda(7), venda(8)])
+    ml = _MLFalso()
+    ml.falhar_emissao = False
+    t = threading.Thread(target=processamento.rodar, args=(ml,))
+    t.start()
+    fim = _time.time() + 5
+    while processamento.job_atual()['vendas'][1]['etapa'] != 'autorizando':
+        assert _time.time() < fim
+        _time.sleep(0.01)
+    processamento.cancelar()
+    t.join(5)
+    assert not t.is_alive()
+    job = processamento.job_atual()
+    assert job['status'] == 'cancelado' and job['resultado']['cancelado']
+    assert processamento.em_andamento() is None
+    with pytest.raises(processamento.LoteEmAndamento):
+        processamento.cancelar()
+    cancelado = next(h for h in processamento.historico() if h['id'] == job['resultado']['pasta'])
+    assert cancelado['cancelado'] and not cancelado['etiquetas']
+    assert {'7', '8'}.isdisjoint(vendas.ja_processadas())  # voltam para a lista
+
+
+def test_situacao_da_nf_na_lista():
+    from app.etiquetas import vendas
+
+    class ML:
+        uid = 1
+
+        def __init__(self, status):
+            self.status = status
+
+        def get_or_none(self, caminho):
+            return {'status': self.status} if self.status else None
+
+    v = {'pedidos': [1]}
+    assert vendas._situacao_nf(ML(None), v) == vendas.NF_PENDENTE
+    assert vendas._situacao_nf(ML('rejected'), v) == vendas.NF_PENDENTE
+    assert vendas._situacao_nf(ML('pending_authorization'), v) == vendas.GERANDO_NF
+    assert vendas._situacao_nf(ML('authorized'), v) == vendas.AGUARDANDO_ETIQUETA
+
+
+def test_emitir_sem_lote():
+    from app.etiquetas import processamento
+
+    class ML:
+        uid = 1
+
+        def __init__(self):
+            self.emitidas = []
+
+        def get_or_none(self, caminho):
+            return {'id': 9, 'status': 'authorized'} if caminho.endswith('/p1') else None
+
+        def post_uma_vez(self, caminho, corpo):
+            oid = corpo['orders'][0]
+            if oid == 'p3':
+                return 400, {'message': 'falhou'}
+            self.emitidas.append(oid)
+            return 201, {'id': 1}
+
+    venda = lambda n: {'venda': n, 'pedidos': [f'p{n}'], 'comprador': f'C{n}'}
+    ml = ML()
+    r = processamento.emitir_avulso(ml, [venda(1), venda(2), venda(3)])
+    assert ml.emitidas == ['p2']  # a 1 já tinha nota: não emite de novo
+    assert [x['ok'] for x in r] == [True, True, False]
+    assert 'falhou' in r[2]['erro']

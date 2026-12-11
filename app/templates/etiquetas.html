@@ -33,7 +33,10 @@
 
         <div id="barraAcao" class="sticky bottom-4 mt-6 bg-gray-800 border border-gray-700 rounded-xl shadow-2xl p-3 sm:p-4 flex items-center justify-between gap-3">
             <span id="selecionadas" class="text-sm text-gray-400"></span>
-            <button id="btnProcessar" type="button" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" disabled>Processar</button>
+            <div class="flex gap-2">
+                <button id="btnEmitir" type="button" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" disabled>Emitir</button>
+                <button id="btnProcessar" type="button" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" disabled>Processar</button>
+            </div>
         </div>
 
         <section class="mt-10">
@@ -49,8 +52,8 @@
     <!-- Confirmação -->
     <div id="modalConfirmar" class="hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm justify-center items-center p-4">
         <div role="dialog" aria-modal="true" class="bg-gray-800 border border-gray-700 rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 max-w-md">
-            <h2 class="text-xl font-bold mb-3">Processar vendas?</h2>
-            <p id="confirmarTexto" class="text-gray-300 text-sm"></p>
+            <h2 id="confirmarTitulo" class="text-xl font-bold mb-3">Processar vendas?</h2>
+            <div id="confirmarTexto" class="text-gray-300 text-sm"></div>
             <div class="flex justify-end gap-2 mt-5">
                 <button type="button" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" data-fechar>Cancelar</button>
                 <button type="button" id="btnConfirmar" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Processar</button>
@@ -81,7 +84,10 @@
             <h2 id="procTitulo" class="text-xl font-bold">Processando…</h2>
             <p id="procSub" class="text-sm text-gray-400"></p>
             <ul id="procLista" class="mt-4 space-y-2"></ul>
-            <p class="text-sm text-gray-500 mt-4">Pode fechar esta aba: o processamento continua no servidor.</p>
+            <div class="flex flex-wrap justify-between items-center gap-3 mt-4">
+                <p class="text-sm text-gray-500">Pode fechar esta aba: o processamento continua no servidor.</p>
+                <button type="button" id="btnCancelarLote" class="bg-gray-800 border border-red-900 hover:border-red-500 text-red-300 font-semibold py-1.5 px-3 text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Cancelar processamento</button>
+            </div>
         </div>
     </div>
 
@@ -99,6 +105,21 @@
                 <button type="button" id="btnRetentarResultado" class="hidden bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">↻ Tentar de novo</button>
                 <button type="button" id="btnCopiar" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Copiar mensagem</button>
                 <button type="button" id="btnFecharResultado" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Fechar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirmar cancelamento (depois dos outros: fica por cima do modal do processamento) -->
+    <div id="modalCancelar" class="hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm justify-center items-center p-4">
+        <div role="dialog" aria-modal="true" class="bg-gray-800 border border-gray-700 rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 max-w-md">
+            <h2 class="text-xl font-bold mb-3">Cancelar o processamento?</h2>
+            <p class="text-gray-300 text-sm">As NF-e que o site já pediu ao Mercado Livre <strong>não são canceladas</strong>: o ML continua com elas e, autorizadas, ficam no painel do ML como qualquer outra.</p>
+            <p class="text-gray-300 text-sm mt-2">O que para é o site: ele deixa de acompanhar o lote, não baixa os DANFEs e as etiquetas e, por isso, as etiquetas não ficam marcadas como impressas no ML.</p>
+            <p class="text-gray-400 text-sm mt-2">As vendas voltam para a lista para processar de novo, e o lote fica no histórico como cancelado.</p>
+            <div id="cancelarErro"></div>
+            <div class="flex justify-end gap-2 mt-5">
+                <button type="button" class="bg-gray-800 border border-gray-700 hover:border-blue-500 text-gray-100 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" data-fechar>Voltar</button>
+                <button type="button" id="btnConfirmarCancelar" class="bg-red-600 hover:bg-red-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Cancelar processamento</button>
             </div>
         </div>
     </div>

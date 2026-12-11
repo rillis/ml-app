@@ -97,6 +97,28 @@ def criar_blueprint():
             return jsonify({'erro': str(err)}), 409
         return jsonify(job), 202
 
+    @app.post('/api/emitir')
+    def api_emitir():
+        """Só pede a NF das vendas aguardando NF, sem processamento."""
+        _exigir_json()
+        pedidas = {str(x) for x in (request.get_json(silent=True) or {}).get('vendas') or []}
+        if not pedidas:
+            return jsonify({'erro': 'Nenhuma venda selecionada.'}), 400
+        try:
+            lista, _ = _listar(forcar=True)  # confere a situação atual antes de emitir
+        except MLError as err:
+            return jsonify({'erro': str(err)}), 502
+        job = processamento.em_andamento()
+        em_lote = {str(v['venda']) for v in job['vendas']} if job else set()
+        escolhidas = [v for v in lista if str(v['venda']) in pedidas and str(v['venda']) not in em_lote
+                      and v['situacao'] == vendas.NF_PENDENTE and not v.get('sem_dados_fiscais')]
+        if not escolhidas:
+            return jsonify({'erro': 'Nenhuma das vendas selecionadas está aguardando NF. Atualize a lista.'}), 409
+        resultado = processamento.emitir_avulso(_ml, escolhidas)
+        with _cache_lock:
+            _cache['vendas'] = None  # a próxima lista já mostra as notas pedidas
+        return jsonify({'resultado': resultado})
+
     @app.get('/api/job')
     def api_job():
         job = processamento.job_atual()
@@ -126,6 +148,15 @@ def criar_blueprint():
         try:
             processamento.retentar(venda)
         except (processamento.LoteEmAndamento, ValueError) as err:
+            return jsonify({'erro': str(err)}), 409
+        return jsonify({'ok': True}), 202
+
+    @app.post('/api/job/cancelar')
+    def api_job_cancelar():
+        _exigir_json()
+        try:
+            processamento.cancelar()
+        except processamento.LoteEmAndamento as err:
             return jsonify({'erro': str(err)}), 409
         return jsonify({'ok': True}), 202
 

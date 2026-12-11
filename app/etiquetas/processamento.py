@@ -4,11 +4,12 @@ Um lote por vez. O estado fica em data/estado/job.json, atualizado a cada passo,
 site mostrar o progresso e para o worker continuar de onde parou se o container reiniciar.
 
 Etapas de cada venda: fila -> conferindo -> emitindo -> autorizando -> aguardando_etiqueta -> pronta
-(ou erro). Etapas do lote: fila -> processando -> gerando -> concluido.
+(ou erro). Etapas do lote: fila -> processando -> gerando -> concluido (ou cancelado, antes de gerar).
 """
 import logging
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from app.etiquetas import config, discord, estado, mensagem, pdfs
@@ -17,6 +18,7 @@ from app.etiquetas.ml import MLError
 log = logging.getLogger('processamento')
 
 ATIVOS = ('fila', 'processando', 'gerando')
+CANCELAVEIS = ('fila', 'processando')  # depois disso os PDFs já estão sendo gerados
 LIBERADA = ('ready_to_print', 'printed')
 ESPERANDO = ('emitindo', 'autorizando', 'aguardando_etiqueta')
 
@@ -88,6 +90,25 @@ def _emitir(ml, v):
     return None, f'Falha ao emitir a NF ({status}): {msg}'
 
 
+def emitir_avulso(ml, vendas):
+    """Só pede a NF das vendas, sem lote nem etiqueta (botão Emitir). Uma de cada vez por trava,
+    para duas abas não emitirem a mesma nota. Devolve o resultado de cada venda."""
+    def uma(v):
+        r = {'venda': v['venda'], 'comprador': v['comprador'], 'ok': True, 'erro': None}
+        try:
+            if not _nota_existente(ml, v):
+                _, r['erro'] = _emitir(ml, v)
+        except MLError as err:
+            r['erro'] = str(err)
+        r['ok'] = not r['erro']
+        if r['ok']:
+            log.info('Venda %s: NF pedida (sem lote)', v['venda'])
+        return r
+
+    with estado.trava('emitir'), ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(uma, vendas))
+
+
 def _conferir(ml, job, v):
     """Primeira passada: decide se a venda já está pronta, se precisa emitir ou se tem problema."""
     v['etapa'] = 'conferindo'
@@ -142,20 +163,64 @@ def _avisar_demora(job):
     job['aviso_demora'] = True
 
 
-def _gerar_saida(ml, job):
-    prontas = [v for v in job['vendas'] if v['etapa'] == 'pronta']
-    resultado = {'pasta': None, 'danfe': None, 'etiquetas': None, 'mensagem': None, 'avisos': [], 'estoque': None,
-                 'erros': [{'venda': v['venda'], 'comprador': v['comprador'], 'erro': v['erro']}
-                           for v in job['vendas'] if v['etapa'] == 'erro']}
-    if not prontas:
-        return resultado
-
+def _nova_pasta():
     ts = estado.carimbo()
     pasta = config.OUTPUT_DIR / ts
     if pasta.exists():  # dois lotes no mesmo minuto
         ts = ts + estado.agora().strftime('%S')
         pasta = config.OUTPUT_DIR / ts
     pasta.mkdir(parents=True)
+    return ts, pasta
+
+
+def cancelar():
+    """Pede ao worker para cancelar o lote (chamado pelo site). As NF já emitidas continuam valendo:
+    só não saem os PDFs. O pedido fica num arquivo à parte porque o worker regrava o job.json."""
+    with estado.trava('job'):
+        job = job_atual()
+        if not job or job.get('status') not in CANCELAVEIS:
+            raise LoteEmAndamento('Não dá mais para cancelar: os PDFs já estão sendo gerados.')
+        estado.gravar('cancelar', {'job': job['id']})
+
+
+def _pediu_cancelar(job):
+    return (estado.ler('cancelar') or {}).get('job') == job['id']
+
+
+def _esperar(job):
+    """Espera até a próxima consulta, saindo antes se pedirem para cancelar."""
+    fim = time.monotonic() + config.INTERVALO_CONSULTA
+    while time.monotonic() < fim and not _pediu_cancelar(job):
+        time.sleep(min(1, max(0, fim - time.monotonic())))
+
+
+def _encerrar_cancelado(job):
+    """Fecha o lote como cancelado e deixa a marca no histórico (sem PDFs)."""
+    ts, pasta = _nova_pasta()
+    resultado = {'cancelado': True, 'pasta': ts, 'danfe': None, 'etiquetas': None, 'mensagem': None,
+                 'avisos': [], 'estoque': None, 'erros': []}
+    estado.gravar_json(pasta / 'resultado.json', {
+        'id': ts, 'criado_em': estado.agora().isoformat(), **resultado,
+        'vendas': [{k: v.get(k) for k in ('venda', 'pedidos', 'comprador', 'nf', 'itens', 'total', 'etapa')}
+                   for v in job['vendas']],
+    })
+    job['resultado'] = resultado
+    job['status'] = 'cancelado'
+    job['concluido_em'] = estado.agora().isoformat()
+    _salvar(job)
+    estado.apagar('cancelar')
+    log.info('Lote %s cancelado', job['id'])
+
+
+def _gerar_saida(ml, job):
+    prontas = [v for v in job['vendas'] if v['etapa'] == 'pronta']
+    resultado = {'cancelado': False, 'pasta': None, 'danfe': None, 'etiquetas': None, 'mensagem': None, 'avisos': [], 'estoque': None,
+                 'erros': [{'venda': v['venda'], 'comprador': v['comprador'], 'erro': v['erro']}
+                           for v in job['vendas'] if v['etapa'] == 'erro']}
+    if not prontas:
+        return resultado
+
+    ts, pasta = _nova_pasta()
 
     for v in prontas:  # vendas que já vieram prontas: busca a nota para o DANFE
         if not v['invoice_id']:
@@ -226,7 +291,7 @@ def _fechar(job):
     """Passa o lote para 'gerando', a menos que tenha chegado um pedido de nova tentativa."""
     with estado.trava('job'):
         pedido = estado.ler('retentar') or {}
-        if pedido.get('job') == job['id'] and pedido.get('vendas'):
+        if (pedido.get('job') == job['id'] and pedido.get('vendas')) or _pediu_cancelar(job):
             return False
         job['status'] = 'gerando'
         estado.gravar('job', job)
@@ -244,18 +309,24 @@ def rodar(ml):
     _salvar(job)
 
     for v in job['vendas']:
+        if _pediu_cancelar(job):
+            return _encerrar_cancelado(job)
         if v['etapa'] in ('fila', 'conferindo', 'emitindo'):
             _conferir_seguro(ml, job, v)
 
     inicio = datetime.fromisoformat(job['iniciado_em'])
     while True:
+        if _pediu_cancelar(job):
+            return _encerrar_cancelado(job)
         for v in _retentativas(job):
             _conferir_seguro(ml, job, v)
         if not any(v['etapa'] in ESPERANDO for v in job['vendas']):
             if _fechar(job):
                 break
             continue
-        time.sleep(config.INTERVALO_CONSULTA)
+        _esperar(job)
+        if _pediu_cancelar(job):
+            continue
         for v in job['vendas']:
             if v['etapa'] in ESPERANDO:
                 try:

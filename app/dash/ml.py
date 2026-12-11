@@ -155,12 +155,12 @@ def etiquetas():
         if v.get('sem_dados_fiscais'):
             sem_fiscal += 1
             situacao = 'sem_fiscal'
-        elif v.get('situacao') == 'nf_pendente':
-            nf += 1
-            situacao = 'nf'
-        else:
+        elif v.get('situacao') == 'pronta':
             prontas += 1
             situacao = 'pronta'
+        else:  # aguardando NF, gerando NF ou aguardando etiqueta: ainda não dá para imprimir
+            nf += 1
+            situacao = 'nf'
         lista.append({'venda': v['venda'], 'situacao': situacao, 'comprador': v.get('comprador') or '',
                       'total': v.get('total') or 0, 'data': v.get('data'), 'entrega': v.get('entrega'),
                       'itens': [f"{it['qtd']}x {it.get('sku') or it.get('titulo')}" for it in v.get('itens') or []],

@@ -54,7 +54,7 @@ def verificar(ml):
     estado.gravar('alerta', novo)
     log.info('Alerta: %d pendente(s), pingar=%s', len(ids), pingar)
     if pingar:
-        nf = sum(1 for v in pendentes if v['situacao'] == vendas.NF_PENDENTE)
+        nf = sum(1 for v in pendentes if v['situacao'] != vendas.PRONTA)
         prontas = len(pendentes) - nf
         link = f'\n{config.SITE_URL}' if config.SITE_URL else ''
         discord.enviar(f'**{len(pendentes)} etiquetas pendentes:** {nf} aguardando NF, '
