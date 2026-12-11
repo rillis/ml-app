@@ -227,7 +227,7 @@ O histórico tem uma busca por código da venda, NF ou comprador, que mostra em 
 
 O estado do lote fica em `data/etiquetas/estado/`. Se o container reiniciar, o lote continua de onde parou. Os lotes dos últimos 30 dias (`ETIQUETAS_HISTORICO_DIAS`) ficam no histórico, com os PDFs e a mensagem, em `data/etiquetas/output/`.
 
-**Alerta no Discord:** em dias úteis (sem fins de semana e feriados nacionais), entre `ETIQUETAS_ALERTA_INICIO` e `ETIQUETAS_ALERTA_FIM`, o worker confere as etiquetas pendentes. Quando passa de `ETIQUETAS_ALERTA_LIMITE`, menciona o cargo com a contagem e o link da aba. Só menciona de novo se entrar venda nova na fila ou depois de `ETIQUETAS_ALERTA_LEMBRETE_MIN`.
+**Alerta no Discord:** em dias úteis (sem fins de semana e feriados nacionais), entre `ETIQUETAS_ALERTA_INICIO` e `ETIQUETAS_ALERTA_FIM`, o worker confere as etiquetas pendentes: sem dados fiscais, aguardando NF e prontas para imprimir (gerando NF e aguardando etiqueta dependem do ML e não entram). Quando passa de `ETIQUETAS_ALERTA_LIMITE`, menciona o cargo com a contagem e o link da aba. Só menciona de novo se entrar venda nova na fila ou depois de `ETIQUETAS_ALERTA_LEMBRETE_MIN`.
 
 ## Boletos
 

@@ -225,3 +225,12 @@ def test_emitir_sem_lote():
     assert ml.emitidas == ['p2']  # a 1 já tinha nota: não emite de novo
     assert [x['ok'] for x in r] == [True, True, False]
     assert 'falhou' in r[2]['erro']
+
+
+def test_alerta_so_conta_o_que_depende_de_alguem():
+    from app.etiquetas import alerta
+
+    lista = [{'venda': n, 'situacao': s, 'sem_dados_fiscais': f} for n, s, f in [
+        (1, 'nf_pendente', True), (2, 'nf_pendente', False), (3, 'gerando_nf', False),
+        (4, 'aguardando_etiqueta', False), (5, 'pronta', False), (6, 'pronta', False)]]
+    assert [v['venda'] for v in alerta.pendentes_do_alerta(lista, {6})] == [1, 2, 5]
