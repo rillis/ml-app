@@ -107,12 +107,16 @@ class ML:
 
     uid = 1
 
-    def __init__(self, itens, recusa=(), estoques=None):
+    def __init__(self, itens, recusa=(), estoques=None, variacoes=None):
         self.itens, self.recusa, self.puts = itens, set(recusa), []
         self.estoques = estoques or {}  # user product -> estoque local
+        self.variacoes = variacoes or {}  # anúncio sem user product -> user products das variações
         self.buscas = []
 
     def get(self, caminho, params=None):
+        if caminho.startswith('/items/'):
+            anuncio = caminho.split('/')[2].split('?')[0]
+            return {'variations': [{'user_product_id': u} for u in self.variacoes.get(anuncio, [])]}
         self.buscas.append(params.get('status'))
         ativos = [k for k, v in self.itens.items() if v.get('status', 'active') == 'active']
         return {'results': ativos if params.get('status') == 'active' else []}
@@ -370,6 +374,20 @@ def test_user_product_com_prefixo_mlbu_nao_e_modelo_antigo():
     assert rodada.gravar_estoque(ml, 'MLBU0000000001', 0) == (50, None)
     assert ml.puts == [('MLBU0000000001', 0)]
     assert rodada.gravar_estoque(ml, 'MLB0000000001', 0)[1].startswith('Anúncio sem user product')
+
+
+def test_anuncio_com_variacoes_usa_o_user_product_de_cada_uma():
+    ml = ML({}, estoques={'MLBU1': 0, 'MLBU2': 0, 'MLBU3': 5}, recusa={'MLBU3'},
+            variacoes={'MLB0000000001': ['MLBU1', 'MLBU2'], 'MLB0000000002': ['MLBU1', 'MLBU3'],
+                       'MLB0000000003': ['MLBU1', None]})
+    assert rodada.gravar_estoque(ml, 'MLB0000000001', 0) == (0, None)  # todas já em 0: nada gravado
+    assert ml.puts == []
+    assert rodada.gravar_estoque(ml, 'MLB0000000001', 99) == (0, None)
+    assert ml.puts == [('MLBU1', 99), ('MLBU2', 99)]
+    assert rodada.gravar_estoque(ml, 'MLB0000000001', 99) == (99, None)  # já certas: conta como "já estavam certos"
+    antes, erro = rodada.gravar_estoque(ml, 'MLB0000000002', 0)
+    assert antes == 104 and erro == 'MLBU3: HTTP 400: estoque recusado'
+    assert rodada.gravar_estoque(ml, 'MLB0000000003', 0)[1].startswith('Anúncio sem user product')
 
 
 def test_aviso_separa_prazo_e_estoque(monkeypatch):

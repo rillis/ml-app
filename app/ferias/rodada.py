@@ -105,8 +105,35 @@ def gravar_estoque(ml, up, quantidade):
     """Põe `quantidade` no estoque local (depósito do vendedor) do user product, sem mexer no Full.
     Devolve (estoque local de antes, None) se deu certo, ou (antes, mensagem de erro).
     Token recusado de vez levanta MLError e para a rodada inteira."""
-    if re.fullmatch(r'MLB\d+', up):  # sem user product o agrupamento usa o código do anúncio (user product é MLBU…)
+    if not re.fullmatch(r'MLB\d+', up):
+        return _estoque_up(ml, up, quantidade)
+    # Sem user product no anúncio o agrupamento usa o código dele (user product é MLBU…). Em anúncio com
+    # variações o user product fica em cada variação: cada uma recebe a quantidade.
+    try:
+        item = ml.get(f'/items/{up}?attributes=variations')
+    except MLError as e:
+        if e.url == 'ml-tokens':
+            raise
+        return None, f'Variações: {e}'[:500]
+    ups = [v.get('user_product_id') for v in item.get('variations') or []]
+    if not ups or not all(ups):
         return None, 'Anúncio sem user product (modelo antigo): ajuste o estoque no painel'
+    antes, erros = [], []
+    for u in dict.fromkeys(ups):
+        a, erro = _estoque_up(ml, u, quantidade)
+        antes.append(a)
+        if erro:
+            erros.append(f'{u}: {erro}')
+    if None in antes:
+        total = None
+    elif all(a == quantidade for a in antes):
+        total = quantidade  # todas já estavam certas
+    else:
+        total = sum(antes)
+    return total, '; '.join(erros)[:500] or None
+
+
+def _estoque_up(ml, up, quantidade):
     antes = None
     for _ in range(2):  # 409 = o estoque mudou entre a leitura e a gravação (venda): lê de novo e tenta mais uma vez
         try:
