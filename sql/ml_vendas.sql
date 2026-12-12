@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS ml_vendas.ferias_produtos (
     titulo VARCHAR(255) NOT NULL DEFAULT '',
     original SMALLINT UNSIGNED NULL, -- prazo que já existia antes das férias (volta no fim)
     atual SMALLINT UNSIGNED NULL,    -- último prazo gravado pelas férias (NULL = sem prazo)
+    prazos JSON NULL,                -- por anúncio: {"MLB...": [prazo de antes, último gravado]}
     estoque_original INT NULL,       -- estoque local antes das férias (Full e Flex)
     estoque_atual INT NULL,          -- último estoque local gravado pelas férias
     reposto_em DATETIME NULL,        -- quando recebeu o estoque da volta

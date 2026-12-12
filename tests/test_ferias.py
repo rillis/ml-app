@@ -1,4 +1,5 @@
 """Férias: contagem do prazo, rodada completa (com ML e banco falsos), fim das férias e a API."""
+import json
 from datetime import date, timedelta
 
 import pytest
@@ -68,7 +69,7 @@ class Banco:
                 elif sql.startswith('INSERT INTO ferias_produtos (ferias_id, user_product, tipo'):
                     _, up, tipo, anuncios, titulo, antes, atual_, reposto, _, erro = a
                     p = b.produtos.setdefault(up, {'user_product': up, 'tipo': tipo, 'original': None, 'atual': None,
-                                                   'estoque_original': antes, 'reposto_em': None})
+                                                   'prazos': None, 'estoque_original': antes, 'reposto_em': None})
                     p.update(anuncios=anuncios, titulo=titulo, estoque_atual=atual_, erro=erro)
                     if p['estoque_original'] is None:
                         p['estoque_original'] = antes
@@ -78,11 +79,12 @@ class Banco:
                     atual = b.produtos.get(a[1])
                     p = b.produtos.setdefault(a[1], {'user_product': a[1], 'tipo': 'prazo', 'original': a[4],
                                                      'estoque_original': None, 'estoque_atual': None, 'reposto_em': None})
-                    p.update(anuncios=a[2], titulo=a[3], atual=a[5], erro=a[7])
+                    p.update(anuncios=a[2], titulo=a[3], atual=a[5], prazos=a[6], erro=a[8])
                 elif sql.startswith('UPDATE ferias_produtos SET erro'):
                     b.produtos[a[2]]['erro'] = a[0]
-                elif sql.startswith('SELECT user_product, original FROM ferias_produtos'):
-                    s.r = [{'user_product': k, 'original': p['original']} for k, p in b.produtos.items()]
+                elif sql.startswith('SELECT user_product, anuncios, original, atual, prazos FROM ferias_produtos'):
+                    s.r = [{k: p.get(k) for k in ('user_product', 'anuncios', 'original', 'atual', 'prazos')}
+                           for p in b.produtos.values()]
                 elif sql.startswith('SELECT * FROM ferias_produtos WHERE ferias_id = %s'):
                     s.r = [dict(p) for p in b.produtos.values()]
                 elif sql.startswith('SELECT estoque_volta FROM ferias_contas'):
@@ -176,13 +178,14 @@ def test_ciclo_completo(cenario):
     assert r == {'ferias': 1, 'conta': 'loja', 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 5, 'atualizados': 1,
                  'iguais': 1, 'zerados': 2, 'repostos': 0, 'falhas': 1}
     assert banco.ferias['status'] == 'ativa' and set(ml.buscas) == {'active'}  # pausados nem são buscados
-    # um PUT por produto; o prazo 30 não baixa; Full e Flex sem prazo e com o estoque local em 0; o pausado fica fora
-    assert ml.puts == [('MLB1', '10 dias'), ('UP3', 0), ('MLB5', '10 dias'), ('UP5', 0)]
+    # um PUT por anúncio (MLB1 e MLB2 são do mesmo produto); o prazo 30 não baixa; Full e Flex sem prazo e com o
+    # estoque local em 0; o pausado fica fora
+    assert ml.puts == [('MLB1', '10 dias'), ('MLB2', '10 dias'), ('UP3', 0), ('MLB5', '10 dias'), ('UP5', 0)]
     assert ml.estoques == {'UP1': 300, 'UP2': 300, 'UP3': 0, 'UP4': 300, 'UP5': 0, 'UP6': 0}
     assert banco.produtos['UP5']['tipo'] == 'zerar' and banco.produtos['UP5']['estoque_original'] == 97
     assert 'UP6' not in banco.produtos
     assert banco.produtos['UP2'] == {**banco.produtos['UP2'], 'original': 30, 'atual': 30}
-    assert banco.produtos['UP4']['erro'] == 'HTTP 400: recusado (item em promoção)' and banco.produtos['UP4']['atual'] is None
+    assert banco.produtos['UP4']['erro'] == 'MLB5: HTTP 400: recusado (item em promoção)' and banco.produtos['UP4']['atual'] is None
 
     # De novo na mesma hora: já tem rodada com falha, então tenta de novo (até 4 por dia)
     ml.recusa.clear()
@@ -202,7 +205,7 @@ def test_ciclo_completo(cenario):
     ml.puts.clear()
     r = rodada.rodar(ml, banco, 'loja', dia=volta)
     assert r['prazo'] == 0 and r['atualizados'] == 2 and r['repostos'] == 4 and r['falhas'] == 1 and r['estoque_volta'] == 300
-    assert ml.puts[:2] == [('MLB1', None), ('MLB5', None)]
+    assert ml.puts[:3] == [('MLB1', None), ('MLB2', None), ('MLB5', None)]
     assert ml.estoques == {'UP1': 300, 'UP2': 10, 'UP3': 300, 'UP4': 300, 'UP5': 300, 'UP6': 0}  # o pausado UP6 fica fora
     assert banco.ferias['status'] == 'ativa' and banco.produtos['UP2']['erro'] == 'HTTP 400: estoque recusado'
     ml.recusa.clear()
@@ -360,3 +363,84 @@ def test_estoque_da_volta(api, monkeypatch):
     r = cliente.post('/ferias/api/estoque', data={'conta': 'mae', 'estoque': '99'})
     assert r.get_json() == {'ok': True, 'rodando': False} and disparos == []
     assert gravado[-1][0].startswith('INSERT INTO ferias_contas') and gravado[-1][1][:2] == ['mae', 99]
+
+
+def test_user_product_com_prefixo_mlbu_nao_e_modelo_antigo():
+    ml = ML({}, estoques={'MLBU0000000001': 50})
+    assert rodada.gravar_estoque(ml, 'MLBU0000000001', 0) == (50, None)
+    assert ml.puts == [('MLBU0000000001', 0)]
+    assert rodada.gravar_estoque(ml, 'MLB0000000001', 0)[1].startswith('Anúncio sem user product')
+
+
+def test_aviso_separa_prazo_e_estoque(monkeypatch):
+    from collections import Counter
+    enviados = []
+    monkeypatch.setattr(rodada.config, 'FERIAS_DISCORD_WEBHOOK', 'x')
+    monkeypatch.setattr(rodada.config, 'FERIAS_DISCORD_MENCAO', '')
+    monkeypatch.setattr(rodada.config, 'PAINEL_URL', '')
+    monkeypatch.setattr(rodada.contas, 'rotulo', lambda c: 'LOJA')
+    monkeypatch.setattr(rodada.discord, 'enviar', lambda w, js: enviados.append(js['embeds'][0]))
+    f = {'conta': 'loja', 'inicio': date(2026, 12, 11), 'dias': 10}
+    r = {'atualizados': 5, 'iguais': 1, 'zerados': 2, 'repostos': 0, 'falhas': 3}
+    rodada.avisar(f, date(2026, 12, 11), 10, r, None, {'prazo': Counter(), 'estoque': Counter({'HTTP 400: x': 3}),
+                                                       'estoque_iguais': 1})
+    e = enviados[0]
+    assert e['title'].endswith('com falhas')
+    assert '✅ **Prazo de 10 dias' in e['description'] and 'atualizados: 5 · já estavam certos: 1 · falhas: 0' in e['description']
+    assert '⚠️ **Estoque local em 0' in e['description'] and 'zerados: 1 · já estavam em 0: 1 · falhas: 3\n↳ 3× HTTP 400: x' in e['description']
+
+
+def test_prazo_em_todos_os_anuncios_do_produto(cenario):
+    banco, ml = cenario
+    dia1 = date(2026, 12, 11)
+    ml.itens['MLB2']['sale_terms'] = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': 15}}]
+    ml.recusa.add('MLB2')
+    r = rodada.rodar(ml, banco, 'loja', dia=dia1)
+    # MLB2 tem prazo 15 (maior que o do dia) e já estava certo; MLB1 foi gravado; o produto não conta como falha
+    assert r['falhas'] == 1 and ('MLB2', '15 dias') not in ml.puts
+    assert json.loads(banco.produtos['UP1']['prazos']) == {'MLB1': [None, 10], 'MLB2': [15, 15]}
+    ml.itens['MLB2']['sale_terms'] = []  # alguém tirou o prazo do MLB2: a rodada volta a pôr 15, e falha
+    ml.recusa = {'MLB2'}
+    r = rodada.rodar(ml, banco, 'loja', dia=dia1)
+    assert r['falhas'] == 1 and banco.produtos['UP1']['erro'] == 'MLB2: HTTP 400: recusado (item em promoção)'
+    assert json.loads(banco.produtos['UP1']['prazos'])['MLB2'] == [15, None]
+
+
+def test_rodada_antiga_so_com_o_primeiro_anuncio(cenario):
+    banco, ml = cenario
+    dia1 = date(2026, 12, 11)
+    banco.ferias['status'] = 'ativa'
+    # Rodada de antes da correção: só o MLB1 recebeu o prazo e não havia prazos por anúncio
+    ml.itens['MLB1']['sale_terms'] = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': 10}}]
+    banco.produtos['UP1'] = {'user_product': 'UP1', 'tipo': 'prazo', 'anuncios': '["MLB1", "MLB2"]', 'titulo': 'UP1',
+                             'original': None, 'atual': 10, 'prazos': None, 'estoque_original': None,
+                             'estoque_atual': None, 'reposto_em': None, 'erro': None}
+    rodada.rodar(ml, banco, 'loja', dia=dia1)
+    assert ('MLB2', '10 dias') in ml.puts and ('MLB1', '10 dias') not in ml.puts
+    assert json.loads(banco.produtos['UP1']['prazos']) == {'MLB1': [None, 10], 'MLB2': [None, 10]}
+
+
+def test_anuncio_que_ja_recebeu_o_prazo_do_irmao_herda_o_de_antes(cenario):
+    banco, ml = cenario
+    banco.ferias['status'] = 'ativa'
+    # O ML já copiou o prazo das férias para o MLB2: o de antes dele é o do irmão (sem prazo), não 10
+    for k in ('MLB1', 'MLB2'):
+        ml.itens[k]['sale_terms'] = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': 10}}]
+    banco.produtos['UP1'] = {'user_product': 'UP1', 'tipo': 'prazo', 'anuncios': '["MLB1", "MLB2"]', 'titulo': 'UP1',
+                             'original': None, 'atual': 10, 'prazos': None, 'estoque_original': None,
+                             'estoque_atual': None, 'reposto_em': None, 'erro': None}
+    rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 11))
+    assert json.loads(banco.produtos['UP1']['prazos']) == {'MLB1': [None, 10], 'MLB2': [None, 10]}
+    banco.ferias['status'] = 'encerrando'
+    ml.puts.clear()
+    rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 12))
+    assert ('MLB1', None) in ml.puts and ('MLB2', None) in ml.puts  # a volta tira o prazo dos dois
+
+
+def test_aviso_conta_estoque_que_ja_estava_certo(cenario, monkeypatch):
+    banco, ml = cenario
+    avisos = []
+    monkeypatch.setattr(rodada, 'avisar', lambda *a: avisos.append(a))
+    ml.estoques['UP5'] = 0  # o Flex já estava sem estoque local: nada é gravado nele
+    rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 11))
+    assert ('UP5', 0) not in ml.puts and avisos[-1][5]['estoque_iguais'] == 1 and avisos[-1][3]['zerados'] == 2

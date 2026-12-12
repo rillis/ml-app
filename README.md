@@ -97,7 +97,7 @@ O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba 
 
 - Começa hoje (grava na hora) ou num dia futuro (começa na rodada da meia-noite). Máximo de 60 dias contando o início, que é o limite do ML.
 - Dá para mudar o dia final, encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
-- O prazo vale para o user product: um `PUT` por produto muda juntos os anúncios ligados (Clássico e Premium).
+- O prazo é de cada anúncio: os anúncios do mesmo user product (Clássico, Premium, catálogo) recebem o prazo um a um, e o prazo de antes das férias de cada um fica guardado para a volta.
 - Produtos ligados a anúncio Full ou com Flex não aceitam prazo: no início das férias o estoque local (depósito do vendedor) deles vai a 0 e só o estoque Full continua vendendo.
 - Na volta, depois de tirar o prazo, todos os produtos recebem o **estoque local da volta** da conta, definido na aba (o Full não muda). Isso vale para os ativos e para os que as férias mexeram (um Flex zerado fica pausado por falta de estoque e volta a vender). O "Encerrar agora" faz o mesmo. Sem o estoque da volta definido, a aba não deixa ativar.
 - Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
@@ -110,6 +110,7 @@ docker exec ml-app python -m app.ferias --conta=<token> --so=MLB0000000001 --hoj
 mysql < sql/migracoes/2026-11-27-ferias.sql
 mysql < sql/migracoes/2026-11-30-ferias-contas.sql   # férias por conta (as que já existiam ficam com a conta padrão)
 mysql < sql/migracoes/2026-11-30-ferias-estoque.sql  # estoque da volta por conta e estoque local zerado no Full/Flex
+mysql < sql/migracoes/2026-12-12-ferias-prazo-por-anuncio.sql  # prazo guardado por anúncio
 ```
 
 ## Margem (`/margem/`)
