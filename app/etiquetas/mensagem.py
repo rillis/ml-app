@@ -70,14 +70,15 @@ def formatar_item(sku, qtd):
     return f'{qtd}x {sku}'
 
 
-def gerar(vendas):
-    """vendas: [{'comprador': str, 'itens': [{'sku', 'titulo', 'qtd'}]}].
+def gerar(vendas, saudacao=True):
+    """vendas: [{'comprador': str, 'itens': [{'sku', 'titulo', 'qtd'}]}]; 'rotulo', se houver,
+    vai no lugar do nome. saudacao=False tira a frase inicial.
 
     Devolve (mensagem, avisos, vendidos), vendidos = [(nome, sku_tratado, qtd)].
     """
     linhas, avisos, vendidos = [], [], []
     for v in vendas:
-        nome = v.get('comprador') or '(sem nome)'
+        nome = v.get('rotulo') or v.get('comprador') or '(sem nome)'
         itens = []
         for it in v.get('itens') or []:
             sku = it.get('sku') or ''
@@ -88,7 +89,17 @@ def gerar(vendas):
             itens.append(formatar_item(sku, qtd))
             vendidos.append((nome, sku, qtd))
         linhas.append(f'- {nome}: ' + ' + '.join(itens))
-    return '\n'.join([SAUDACAO, *linhas]), avisos, vendidos
+    return '\n'.join([SAUDACAO, *linhas] if saudacao else linhas), avisos, vendidos
+
+
+def texto_para_copiar(vendas):
+    """Linhas da mensagem (sem a saudação) das vendas da lista; as etiquetas a liberar levam o dia
+    em que liberam no lugar do nome."""
+    def rotulo(v):
+        dia = v.get('libera_em') if v.get('situacao') == 'a_liberar' else None
+        return f'Libera {dia[8:10]}/{dia[5:7]}' if dia else None
+    texto, _, _ = gerar([{**v, 'rotulo': rotulo(v)} for v in vendas], saudacao=False)
+    return texto
 
 # ---------------------------------------------------------------- estoque de devoluções
 

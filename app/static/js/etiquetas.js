@@ -71,7 +71,7 @@ function el(tag, attrs = {}, ...filhos) {
 const alerta = (tipo, texto) => el('div', { class: `rounded-lg px-3 py-2 my-2 text-sm ${COR[tipo]}` }, texto);
 
 // rota[&parâmetros]: 'vendas&atualizar=1' vira GET /etiquetas/api/vendas?atualizar=1
-const ROTAS = { contas: 'api/contas', vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', emitir: 'api/emitir', cancelar: 'api/job/cancelar', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
+const ROTAS = { copiar: 'api/copiar', contas: 'api/contas', vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', emitir: 'api/emitir', cancelar: 'api/job/cancelar', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
 // Conta escolhida no topo (token do ml-tokens). Vazia até carregar as contas: o servidor usa a padrão.
 let conta = '';
 let contas = [];
@@ -205,11 +205,19 @@ function atualizarBarra() {
     $('#checkTodas').indeterminate = sel.length > 0 && sel.length < todas.length;
     $('#selecionadas').textContent = sel.length ? `${sel.length} selecionada(s)` : '';
     $('#btnProcessar').textContent = sel.length ? `Processar ${sel.length}` : 'Processar';
-    $('#btnProcessar').disabled = sel.length === 0 || pollJob !== null;
+    // Etiqueta a liberar ainda não dá para emitir nem imprimir: com alguma selecionada, só Copiar.
+    const futuras = sel.filter((v) => v.situacao === 'a_liberar').length;
+    const aviso = futuras ? `Tire da seleção as ${futuras} etiqueta(s) a liberar: o ML ainda não as liberou` : '';
+    $('#btnProcessar').disabled = sel.length === 0 || pollJob !== null || futuras > 0;
+    $('#btnProcessar').title = aviso;
     const emitir = paraEmitir().length;
     $('#btnEmitir').textContent = emitir ? `Emitir ${emitir}` : 'Emitir';
-    $('#btnEmitir').disabled = emitir === 0;
-    $('#btnEmitir').title = 'Só pede a NF das selecionadas que estão aguardando NF, sem processar';
+    $('#btnEmitir').disabled = emitir === 0 || futuras > 0;
+    $('#btnEmitir').title = aviso || 'Só pede a NF das selecionadas que estão aguardando NF, sem processar';
+    if (!copiando) {
+        $('#btnCopiar').textContent = sel.length ? `Copiar ${sel.length}` : 'Copiar';
+        $('#btnCopiar').disabled = sel.length === 0;
+    }
 }
 
 $('#checkTodas').addEventListener('change', (e) => {
@@ -238,6 +246,36 @@ $('#btnProcessar').addEventListener('click', () => {
         `${sel.length} venda(s): ${nf} NF-e serão emitidas (não dá para desfazer) e ` +
         `${sel.length} etiqueta(s) serão baixadas, marcando como impressas no Mercado Livre.`, 'Processar');
 });
+
+let copiando = false;
+$('#btnCopiar').addEventListener('click', async () => {
+    const b = $('#btnCopiar');
+    copiando = true;
+    b.disabled = true;
+    b.textContent = 'Copiando…';
+    let fim = 'Copiado!';
+    try {
+        const r = await api('copiar', { method: 'POST', body: JSON.stringify({ vendas: selecionadas().map((v) => String(v.venda)) }) });
+        await copiarTexto(r.texto);
+    } catch (err) {
+        fim = 'Falhou';
+        b.title = err.message;
+    }
+    b.textContent = fim;
+    setTimeout(() => { copiando = false; b.title = 'Copia a mensagem das selecionadas, sem a saudação'; atualizarBarra(); }, 1500);
+});
+
+// O site pode abrir sem HTTPS na rede local, onde navigator.clipboard não existe.
+async function copiarTexto(texto) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(texto);
+    const area = el('textarea', { class: 'fixed -left-[9999px]' });
+    area.value = texto;
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    if (!ok) throw new Error('O navegador não deixou copiar.');
+}
 
 $('#btnEmitir').addEventListener('click', () => {
     const n = paraEmitir().length;

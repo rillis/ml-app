@@ -6,7 +6,7 @@ import time
 
 from flask import Blueprint, abort, jsonify, render_template, request, send_from_directory
 
-from app.etiquetas import config, processamento, vendas
+from app.etiquetas import config, mensagem, processamento, vendas
 from app import ml
 from app.etiquetas.ml import MLClient, MLError
 from app.ferias import contas as ml_contas
@@ -136,6 +136,22 @@ def criar_blueprint():
         except processamento.LoteEmAndamento as err:
             return jsonify({'erro': str(err)}), 409
         return jsonify(job), 202
+
+    @app.post('/api/copiar')
+    def api_copiar():
+        """Texto da mensagem (sem a saudação) das vendas selecionadas, na ordem da lista."""
+        _exigir_json()
+        pedidas = {str(x) for x in (request.get_json(silent=True) or {}).get('vendas') or []}
+        if not pedidas:
+            return jsonify({'erro': 'Nenhuma venda selecionada.'}), 400
+        try:
+            lista, _ = _listar(conta=_conta_pedida())
+        except MLError as err:
+            return jsonify({'erro': str(err)}), 502
+        escolhidas = [v for v in lista if str(v['venda']) in pedidas]
+        if not escolhidas:
+            return jsonify({'erro': 'As vendas selecionadas não estão mais na lista. Atualize.'}), 409
+        return jsonify({'texto': mensagem.texto_para_copiar(escolhidas)})
 
     @app.post('/api/emitir')
     def api_emitir():

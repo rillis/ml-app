@@ -249,3 +249,14 @@ def test_etiqueta_a_liberar_e_historico_por_conta(dados):
     finally:
         import shutil
         shutil.rmtree(pasta)
+
+
+def test_texto_para_copiar_sem_saudacao_e_com_dia_a_liberar():
+    from app.etiquetas import mensagem
+
+    texto = mensagem.texto_para_copiar([
+        {'comprador': 'Fulano', 'situacao': 'pronta', 'itens': [{'sku': 'ABC-001', 'qtd': 1}]},
+        {'comprador': 'Ciclano', 'situacao': 'a_liberar', 'libera_em': '2026-12-23',
+         'itens': [{'sku': 'ABC-002', 'qtd': 2}]},
+    ])
+    assert texto == '- Fulano: 1x ABC-001\n- Libera 23/12: *2x* ABC-002 *(duas unidades)*'
