@@ -98,8 +98,8 @@ O modo férias do ML pausa os anúncios, e isso derruba a relevância. Esta aba 
 - Começa hoje (grava na hora) ou num dia futuro (começa na rodada da meia-noite). Máximo de 60 dias contando o início, que é o limite do ML.
 - Dá para mudar o dia final, encerrar antes (tira o prazo na hora) ou cancelar as agendadas.
 - O prazo é de cada anúncio: os anúncios do mesmo user product (Clássico, Premium, catálogo) recebem o prazo um a um, e o prazo de antes das férias de cada um fica guardado para a volta.
-- Produtos ligados a anúncio Full ou com Flex não aceitam prazo: no início das férias o estoque local (depósito do vendedor) deles vai a 0 e só o estoque Full continua vendendo.
-- Na volta, depois de tirar o prazo, todos os produtos recebem o **estoque local da volta** da conta, definido na aba (o Full não muda). Isso vale para os ativos e para os que as férias mexeram (um Flex zerado fica pausado por falta de estoque e volta a vender). O "Encerrar agora" faz o mesmo. Sem o estoque da volta definido, a aba não deixa ativar.
+- Produtos ligados a anúncio Full não aceitam prazo: no início das férias o estoque local (depósito do vendedor) deles vai a 0 e só o estoque Full continua vendendo. O Flex não muda nada: anúncio com Flex recebe prazo como os outros (o ML desliga o Flex enquanto houver prazo).
+- Na volta, depois de tirar o prazo, todos os produtos recebem o **estoque local da volta** da conta, definido na aba (o Full não muda). Isso vale para os ativos e para os que as férias mexeram (um anúncio zerado que ficou pausado por falta de estoque volta a vender). O "Encerrar agora" faz o mesmo. Sem o estoque da volta definido, a aba não deixa ativar.
 - Produto que já tinha prazo fica com o maior dos dois e volta ao prazo original no fim.
 - Cada conta do ML tem as suas férias, independentes. As contas são os tokens do ml-tokens, escolhidas no seletor do topo da aba. O mesmo vendedor com dois tokens aparece uma vez só, pelo `ML_TOKEN_NOME`. Conta nova no ml-tokens aparece sozinha na aba.
 

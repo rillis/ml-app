@@ -112,13 +112,13 @@ CREATE TABLE IF NOT EXISTS ml_vendas.ferias_contas (
 CREATE TABLE IF NOT EXISTS ml_vendas.ferias_produtos (
     ferias_id INT NOT NULL,
     user_product VARCHAR(30) NOT NULL,
-    tipo ENUM('prazo', 'zerar', 'repor') NOT NULL DEFAULT 'prazo', -- prazo; zerar = Full/Flex (estoque local 0); repor = só o estoque da volta
+    tipo ENUM('prazo', 'zerar', 'repor') NOT NULL DEFAULT 'prazo', -- prazo; zerar = Full (estoque local 0); repor = só o estoque da volta
     anuncios JSON NOT NULL,          -- ["MLB...", ...]
     titulo VARCHAR(255) NOT NULL DEFAULT '',
     original SMALLINT UNSIGNED NULL, -- prazo que já existia antes das férias (volta no fim)
     atual SMALLINT UNSIGNED NULL,    -- último prazo gravado pelas férias (NULL = sem prazo)
     prazos JSON NULL,                -- por anúncio: {"MLB...": [prazo de antes, último gravado]}
-    estoque_original INT NULL,       -- estoque local antes das férias (Full e Flex)
+    estoque_original INT NULL,       -- estoque local antes das férias (Full)
     estoque_atual INT NULL,          -- último estoque local gravado pelas férias
     reposto_em DATETIME NULL,        -- quando recebeu o estoque da volta
     atualizado_em DATETIME NULL,
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS ml_vendas.ferias_rodadas (
     atualizados INT NOT NULL DEFAULT 0,
     iguais INT NOT NULL DEFAULT 0,
     pulados INT NOT NULL DEFAULT 0,     -- (antigo) ligados a um anúncio Full ou com Flex
-    zerados INT NOT NULL DEFAULT 0,     -- Full/Flex com o estoque local em 0
+    zerados INT NOT NULL DEFAULT 0,     -- Full com o estoque local em 0
     repostos INT NOT NULL DEFAULT 0,    -- produtos que receberam o estoque da volta
     falhas INT NOT NULL DEFAULT 0,
     erro VARCHAR(500) NULL,

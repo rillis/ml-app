@@ -79,7 +79,7 @@ class Banco:
                     atual = b.produtos.get(a[1])
                     p = b.produtos.setdefault(a[1], {'user_product': a[1], 'tipo': 'prazo', 'original': a[4],
                                                      'estoque_original': None, 'estoque_atual': None, 'reposto_em': None})
-                    p.update(anuncios=a[2], titulo=a[3], atual=a[5], prazos=a[6], erro=a[8])
+                    p.update(anuncios=a[2], titulo=a[3], atual=a[5], prazos=a[6], erro=a[8], tipo='prazo')
                 elif sql.startswith('UPDATE ferias_produtos SET erro'):
                     b.produtos[a[2]]['erro'] = a[0]
                 elif sql.startswith('SELECT user_product, anuncios, original, atual, prazos FROM ferias_produtos'):
@@ -112,10 +112,13 @@ class ML:
         self.estoques = estoques or {}  # user product -> estoque local
         self.variacoes = variacoes or {}  # anúncio sem user product -> user products das variações
         self.buscas = []
+        self.conflitos, self.copia = {}, None
 
     def get(self, caminho, params=None):
         if caminho.startswith('/items/'):
             anuncio = caminho.split('/')[2].split('?')[0]
+            if anuncio in self.itens:
+                return self.itens[anuncio]
             return {'variations': [{'user_product_id': u} for u in self.variacoes.get(anuncio, [])]}
         self.buscas.append(params.get('status'))
         ativos = [k for k, v in self.itens.items() if v.get('status', 'active') == 'active']
@@ -147,6 +150,12 @@ class ML:
         anuncio = caminho.split('/')[-1]
         valor = corpo['sale_terms'][0]['value_name']
         self.puts.append((anuncio, valor))
+        if self.conflitos.get(anuncio):  # 409: o "ML" copia o prazo do irmão no meio da gravação
+            self.conflitos[anuncio] -= 1
+            if self.copia is not None:
+                self.itens[anuncio]['sale_terms'] = [{'id': 'MANUFACTURING_TIME', 'value_struct': {'number': self.copia}}]
+            r.status_code, r.text, r.json = 409, '', lambda: {'message': 'conflict'}
+            return r
         if anuncio in self.recusa:
             r.status_code, r.text = 400, ''
             r.json = lambda: {'message': 'recusado', 'cause': [{'message': 'item em promoção'}]}
@@ -169,7 +178,7 @@ def cenario(monkeypatch):
     monkeypatch.setattr(rodada, 'avisar', lambda *a: None)
     ferias = {'id': 1, 'conta': 'loja', 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10}
     ml = ML({'MLB1': _item('UP1'), 'MLB2': _item('UP1'), 'MLB3': _item('UP2', prazo=30), 'MLB4': _item('UP3', full=True),
-             'MLB5': _item('UP4'), 'MLB6': _item('UP5', flex=True), 'MLB7': _item('UP6', status='paused')},
+             'MLB5': _item('UP4'), 'MLB6': _item('UP5', full=True), 'MLB7': _item('UP6', status='paused')},
             recusa={'MLB5'}, estoques={'UP1': 300, 'UP2': 300, 'UP3': 300, 'UP4': 300, 'UP5': 97, 'UP6': 0})
     return Banco(ferias), ml
 
@@ -182,7 +191,7 @@ def test_ciclo_completo(cenario):
     assert r == {'ferias': 1, 'conta': 'loja', 'dia': '2026-12-11', 'prazo': 10, 'teste': False, 'total': 5, 'atualizados': 1,
                  'iguais': 1, 'zerados': 2, 'repostos': 0, 'falhas': 1}
     assert banco.ferias['status'] == 'ativa' and set(ml.buscas) == {'active'}  # pausados nem são buscados
-    # um PUT por anúncio (MLB1 e MLB2 são do mesmo produto); o prazo 30 não baixa; Full e Flex sem prazo e com o
+    # um PUT por anúncio (MLB1 e MLB2 são do mesmo produto); o prazo 30 não baixa; Full sem prazo e com o
     # estoque local em 0; o pausado fica fora
     assert ml.puts == [('MLB1', '10 dias'), ('MLB2', '10 dias'), ('UP3', 0), ('MLB5', '10 dias'), ('UP5', 0)]
     assert ml.estoques == {'UP1': 300, 'UP2': 300, 'UP3': 0, 'UP4': 300, 'UP5': 0, 'UP6': 0}
@@ -200,7 +209,7 @@ def test_ciclo_completo(cenario):
     r = rodada.rodar(ml, banco, 'loja', dia=dia1 + timedelta(days=1))
     assert r['prazo'] == 9 and r['atualizados'] == 2 and banco.produtos['UP2']['atual'] == 30
 
-    # Flex zerado fica pausado por falta de estoque (some da busca de ativos), mas recebe o estoque da volta
+    # Full zerado sem estoque Full fica pausado por falta de estoque (some da busca de ativos), mas recebe o estoque da volta
     ml.itens['MLB6']['status'] = 'paused'
     # Volta: tira o prazo, todos recebem o estoque da volta (300) e encerra; um estoque recusado tenta de novo
     ml.recusa.add('UP2')
@@ -376,6 +385,31 @@ def test_user_product_com_prefixo_mlbu_nao_e_modelo_antigo():
     assert rodada.gravar_estoque(ml, 'MLB0000000001', 0)[1].startswith('Anúncio sem user product')
 
 
+def test_flex_recebe_prazo_e_nao_zera(monkeypatch):
+    monkeypatch.setattr(rodada, 'avisar', lambda *a: None)
+    banco = Banco({'id': 1, 'conta': 'loja', 'status': 'agendada', 'inicio': date(2026, 12, 11), 'dias': 10})
+    ml = ML({'MLB1': _item('UP1', flex=True), 'MLB2': _item('UP2', full=True, flex=True)}, estoques={'UP1': 99, 'UP2': 99})
+    banco.produtos['UP1'] = {'user_product': 'UP1', 'tipo': 'zerar', 'anuncios': '["MLB1"]', 'titulo': 'UP1', 'original': None, 'atual': None, 'prazos': None,
+                             'estoque_original': 99, 'estoque_atual': 0, 'reposto_em': None}
+    r = rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 11))
+    assert ml.puts == [('MLB1', '10 dias'), ('UP2', 0)] and r['atualizados'] == 1 and r['zerados'] == 1
+    assert ml.estoques == {'UP1': 99, 'UP2': 0}  # só o Full zera
+    assert banco.produtos['UP1']['tipo'] == 'prazo'  # quem foi zerado como Flex passa a ser de prazo (a volta tira)
+
+
+def test_conflito_409_rele_e_tenta_de_novo(monkeypatch):
+    monkeypatch.setattr(rodada, 'ESPERA_CONFLITO', 0)
+    ml = ML({'MLB1': _item('UP1', prazo=24), 'MLB2': _item('UP1', prazo=24), 'MLB3': _item('UP1', prazo=24)})
+    ml.conflitos, ml.copia = {'MLB1': 1}, 23
+    assert rodada.gravar_prazo(ml, 'MLB1', 23) is None  # o irmão já passou o 23: conta como certo, sem 2º PUT
+    assert ml.puts == [('MLB1', '23 dias')]
+    ml.conflitos, ml.copia = {'MLB2': 1}, None
+    assert rodada.gravar_prazo(ml, 'MLB2', 23) is None  # ainda com 24: grava de novo
+    assert ml.puts[1:] == [('MLB2', '23 dias'), ('MLB2', '23 dias')] and rodada.prazo_item(ml.itens['MLB2']) == 23
+    ml.conflitos = {'MLB3': 2}
+    assert rodada.gravar_prazo(ml, 'MLB3', 23).startswith('HTTP 409')  # dois 409 seguidos: fica para a próxima rodada
+
+
 def test_anuncio_com_variacoes_usa_o_user_product_de_cada_uma():
     ml = ML({}, estoques={'MLBU1': 0, 'MLBU2': 0, 'MLBU3': 5}, recusa={'MLBU3'},
             variacoes={'MLB0000000001': ['MLBU1', 'MLBU2'], 'MLB0000000002': ['MLBU1', 'MLBU3'],
@@ -459,6 +493,6 @@ def test_aviso_conta_estoque_que_ja_estava_certo(cenario, monkeypatch):
     banco, ml = cenario
     avisos = []
     monkeypatch.setattr(rodada, 'avisar', lambda *a: avisos.append(a))
-    ml.estoques['UP5'] = 0  # o Flex já estava sem estoque local: nada é gravado nele
+    ml.estoques['UP5'] = 0  # o Full já estava sem estoque local: nada é gravado nele
     rodada.rodar(ml, banco, 'loja', dia=date(2026, 12, 11))
     assert ('UP5', 0) not in ml.puts and avisos[-1][5]['estoque_iguais'] == 1 and avisos[-1][3]['zerados'] == 2
