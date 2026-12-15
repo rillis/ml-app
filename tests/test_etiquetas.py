@@ -234,3 +234,18 @@ def test_alerta_so_conta_o_que_depende_de_alguem():
         (1, 'nf_pendente', True), (2, 'nf_pendente', False), (3, 'gerando_nf', False),
         (4, 'aguardando_etiqueta', False), (5, 'pronta', False), (6, 'pronta', False)]]
     assert [v['venda'] for v in alerta.pendentes_do_alerta(lista, {6})] == [1, 2, 5]
+
+
+def test_etiqueta_a_liberar_e_historico_por_conta(dados):
+    from app.etiquetas import estado, processamento, vendas
+
+    assert vendas.libera_em({'lead_time': {'buffering': {'date': '2026-12-23T00:00:00.000Z'}}}) == '2026-12-23'
+    assert vendas.libera_em({'lead_time': {}}) is None
+    pasta = config.OUTPUT_DIR / '20990101-0000'
+    estado.gravar_json(pasta / 'resultado.json', {'id': 'x', 'conta': 'outra', 'vendas': []})
+    try:
+        assert any(h.get('conta') == 'outra' for h in processamento.historico('outra'))
+        assert not any(h.get('conta') == 'outra' for h in processamento.historico(''))
+    finally:
+        import shutil
+        shutil.rmtree(pasta)

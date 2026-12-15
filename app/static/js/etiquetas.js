@@ -23,6 +23,7 @@ const COR = {
     nf: 'bg-amber-900/40 text-amber-300',
     gerando: 'bg-sky-900/40 text-sky-300',
     etiqueta: 'bg-violet-900/40 text-violet-300',
+    liberar: 'bg-teal-900/40 text-teal-300',
     pronta: 'bg-emerald-900/40 text-emerald-300',
     b2b: 'bg-blue-900/40 text-blue-300',
     proc: 'bg-gray-700 text-gray-300',
@@ -36,6 +37,13 @@ const SITUACAO = {
     gerando_nf: ['Gerando NF…', COR.gerando],
     aguardando_etiqueta: ['Aguardando etiqueta', COR.etiqueta],
     pronta: ['Pronta para imprimir', COR.pronta],
+    a_liberar: ['Etiqueta a liberar', COR.liberar],
+};
+const textoSituacao = (v) => {
+    const [texto] = SITUACAO[v.situacao] || SITUACAO.pronta;
+    if (v.situacao !== 'a_liberar') return texto;
+    if (v.libera_em) return `${texto} · libera ${v.libera_em.slice(8, 10)}/${v.libera_em.slice(5, 7)}`;
+    return texto;
 };
 
 let vendas = [];
@@ -63,11 +71,22 @@ function el(tag, attrs = {}, ...filhos) {
 const alerta = (tipo, texto) => el('div', { class: `rounded-lg px-3 py-2 my-2 text-sm ${COR[tipo]}` }, texto);
 
 // rota[&parâmetros]: 'vendas&atualizar=1' vira GET /etiquetas/api/vendas?atualizar=1
-const ROTAS = { vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', emitir: 'api/emitir', cancelar: 'api/job/cancelar', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
+const ROTAS = { contas: 'api/contas', vendas: 'api/vendas', processar: 'api/processar', job: 'api/job', visto: 'api/job/visto', emitir: 'api/emitir', cancelar: 'api/job/cancelar', personalizado: 'api/personalizado', retentar: 'api/job/retentar', baixa: 'api/baixa', historico: 'api/historico' };
+// Conta escolhida no topo (token do ml-tokens). Vazia até carregar as contas: o servidor usa a padrão.
+let conta = '';
+let contas = [];
+
 async function api(rota, opcoes = {}) {
     const [nome, ...extra] = rota.split('&');
+    if (conta) extra.push('conta=' + encodeURIComponent(conta));
+    let body = opcoes.body;
+    if (conta && body) {
+        const obj = JSON.parse(body);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) body = JSON.stringify({ conta, ...obj });
+    }
     const r = await fetch('/etiquetas/' + ROTAS[nome] + (extra.length ? '?' + extra.join('&') : ''), {
         ...opcoes,
+        body,
         headers: { 'Content-Type': 'application/json', ...(opcoes.headers || {}) },
     });
     const corpo = await r.json().catch(() => null);
@@ -85,13 +104,15 @@ async function carregarVendas(forcar = false) {
     $('#atualizado').textContent = 'Atualizando…';
     $('#btnAtualizar').disabled = true;
     try {
+        const pedida = conta;
         const r = await api('vendas' + (forcar ? '&atualizar=1' : ''));
+        if (pedida !== conta) return; // trocou de conta no meio
         const anteriores = new Set(vendas.map((v) => String(v.venda)));
         vendas = r.vendas;
         for (const v of vendas) {
             const id = String(v.venda);
             if (bloqueada(v)) marcadas.delete(id);
-            else if (!jaCarregou || !anteriores.has(id)) marcadas.add(id); // novas vêm marcadas
+            else if ((!jaCarregou || !anteriores.has(id)) && v.situacao !== 'a_liberar') marcadas.add(id); // novas vêm marcadas
         }
         for (const id of [...marcadas]) if (!vendas.some((v) => String(v.venda) === id)) marcadas.delete(id);
         jaCarregou = true;
@@ -104,33 +125,35 @@ async function carregarVendas(forcar = false) {
     desenharLista();
 }
 
-// Filtro pelos chips do resumo: null mostra todas.
-let filtro = null;
+// Filtro pelos chips do resumo: cada chip liga ou desliga só a sua categoria.
+// Começa com todas ligadas, menos as etiquetas a liberar.
+const OCULTOS_INICIAIS = ['a_liberar'];
+const ocultos = new Set(OCULTOS_INICIAIS);
 const categoria = (v) => (v.sem_dados_fiscais ? 'sem_fiscal' : v.situacao);
-const visiveis = () => (filtro ? vendas.filter((v) => categoria(v) === filtro) : vendas);
+const visiveis = () => vendas.filter((v) => !ocultos.has(categoria(v)));
 
 function desenharLista() {
-    const conta = (c) => vendas.filter((v) => categoria(v) === c).length;
-    if (filtro && !conta(filtro)) filtro = null;
+    const quantas = (c) => vendas.filter((v) => categoria(v) === c).length;
     const chips = [
         ['sem_fiscal', COR.erro, (n) => `${n} sem dados fiscais`],
         ['nf_pendente', COR.nf, (n) => `${n} aguardando NF`],
         ['gerando_nf', COR.gerando, (n) => `${n} gerando NF…`],
         ['aguardando_etiqueta', COR.etiqueta, (n) => `${n} aguardando etiqueta`],
         ['pronta', COR.pronta, (n) => (n === 1 ? '1 pronta para imprimir' : `${n} prontas para imprimir`)],
+        ['a_liberar', COR.liberar, (n) => (n === 1 ? '1 etiqueta a liberar' : `${n} etiquetas a liberar`)],
     ];
     $('#resumo').replaceChildren(...chips.map(([c, cor, texto]) => {
-        const n = conta(c);
+        const n = quantas(c);
         if (c === 'sem_fiscal' && !n) return null;
-        const ativo = filtro === c;
+        const ativo = !ocultos.has(c);
         return el('button', {
             type: 'button', disabled: !n, 'aria-pressed': ativo ? 'true' : 'false',
-            title: ativo ? 'Mostrar todas' : 'Mostrar só estas',
+            title: ativo ? 'Esconder estas' : 'Mostrar estas',
             class: `px-3 py-1.5 rounded-full text-sm font-semibold transition ${cor} `
-                + (ativo ? 'ring-2 ring-gray-200' : filtro ? 'opacity-40 hover:opacity-80' : 'hover:brightness-125')
+                + (ativo ? 'ring-1 ring-current hover:brightness-125' : 'opacity-40 hover:opacity-80')
                 + ' disabled:cursor-default disabled:hover:brightness-100',
-            onclick: () => { filtro = ativo ? null : c; desenharLista(); },
-        }, texto(n), ativo ? ' ✕' : '');
+            onclick: () => { ativo ? ocultos.add(c) : ocultos.delete(c); desenharLista(); },
+        }, texto(n));
     }).filter(Boolean));
 
     $('#lista').replaceChildren(...visiveis().map((v) => {
@@ -155,7 +178,7 @@ function desenharLista() {
                     v.sem_dados_fiscais
                         ? [el('span', { class: `${TAG} ${COR.erro}` }, 'Anúncio sem dados fiscais'),
                             el('a', { class: 'text-xs font-semibold text-red-300 hover:text-red-200 underline', href: urlFiscal(v), target: '_blank', rel: 'noopener' }, 'Corrigir ↗')]
-                        : el('span', { class: `${TAG} ${(SITUACAO[v.situacao] || SITUACAO.pronta)[1]}` }, (SITUACAO[v.situacao] || SITUACAO.pronta)[0]),
+                        : el('span', { class: `${TAG} ${(SITUACAO[v.situacao] || SITUACAO.pronta)[1]}` }, textoSituacao(v)),
                     v.b2b ? el('span', { class: `${TAG} ${COR.b2b}` }, 'B2B') : null,
                     v.em_processamento ? el('span', { class: `${TAG} ${COR.proc}` }, 'Em processamento') : null,
                     el('span', { class: 'text-xs text-gray-500' }, 'vendida ' + horaCurta(v.data)))),
@@ -378,7 +401,7 @@ function mostrarJob(job) {
     $('#procTitulo').textContent = job.status === 'gerando' ? 'Gerando os PDFs…' : `Processando ${feitas}/${total}…`;
     const inicio = job.iniciado_em || job.criado_em;
     const min = Math.floor((Date.now() - new Date(inicio)) / 60000);
-    $('#procSub').textContent = `Iniciado às ${new Date(inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` + (min ? ` · ${min} min` : '');
+    $('#procSub').textContent = (job.conta_rotulo ? `${job.conta_rotulo} · ` : '') + `Iniciado às ${new Date(inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` + (min ? ` · ${min} min` : '');
     $('#procLista').replaceChildren(...job.vendas.map((v) => el('li', { class: 'border border-gray-700 rounded-lg px-3 py-2' },
         el('div', { class: 'flex items-center gap-3' },
             icone(v.etapa),
@@ -630,7 +653,53 @@ function faixasNf(nfs) {
 
 // ------------------------------------------------------------------ início
 
-carregarVendas();
-carregarHistorico();
-verificarJob();
+// ------------------------------------------------------------------ contas
+
+function desenharContas() {
+    const nav = $('#contas');
+    nav.classList.toggle('hidden', contas.length < 2);
+    nav.replaceChildren(...contas.map((c) => {
+        const sel = c.conta === conta;
+        return el('button', {
+            type: 'button', 'aria-current': sel ? 'true' : null,
+            class: 'flex items-center gap-2 rounded-lg px-3 py-2 text-sm border transition-colors '
+                + (sel ? 'border-blue-500 bg-blue-600/20 text-white' : 'border-gray-700 bg-gray-900 text-gray-300 hover:border-blue-500 hover:text-blue-300'),
+            onclick: () => trocarConta(c.conta),
+        }, el('span', { class: 'font-semibold' }, c.rotulo),
+        c.invalido ? el('span', { class: 'text-[11px] text-red-300', title: 'O ML recusou o token: reautorize no ml-tokens' }, '⚠ token') : null);
+    }));
+}
+
+function trocarConta(nova) {
+    if (nova === conta) return;
+    conta = nova;
+    vendas = [];
+    marcadas.clear();
+    ocultos.clear();
+    OCULTOS_INICIAIS.forEach((c) => ocultos.add(c));
+    jaCarregou = false;
+    $('#buscaHistorico').value = '';
+    historico = [];
+    desenharContas();
+    desenharLista();
+    desenharHistorico();
+    carregarVendas();
+    carregarHistorico();
+}
+
+async function carregarContas() {
+    try {
+        const r = await api('contas');
+        contas = r.contas || [];
+        conta = r.padrao || (contas[0] || {}).conta || ''; // sempre começa na conta padrão (JRF)
+    } catch { contas = []; }
+    desenharContas();
+}
+
+(async () => {
+    await carregarContas();
+    carregarVendas();
+    carregarHistorico();
+    verificarJob();
+})();
 setInterval(() => { if (!pollJob && document.visibilityState === 'visible') carregarVendas(); }, 60000);

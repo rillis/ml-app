@@ -152,6 +152,8 @@ def etiquetas():
     nf = prontas = sem_fiscal = 0
     lista = []
     for v in vendas:
+        if v.get('situacao') == 'a_liberar':  # o ML ainda vai liberar a etiqueta: nada a fazer agora
+            continue
         if v.get('sem_dados_fiscais'):
             sem_fiscal += 1
             situacao = 'sem_fiscal'

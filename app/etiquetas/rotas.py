@@ -7,22 +7,50 @@ import time
 from flask import Blueprint, abort, jsonify, render_template, request, send_from_directory
 
 from app.etiquetas import config, processamento, vendas
+from app import ml
 from app.etiquetas.ml import MLClient, MLError
+from app.ferias import contas as ml_contas
 
 log = logging.getLogger('web')
 RE_PASTA = re.compile(r'^\d{8}-\d{4}\d{0,2}$')
 
-_ml = MLClient()
-_cache = {'quando': 0.0, 'vendas': None}
+_clientes = {}  # conta (token do ml-tokens) -> MLClient
+_cache = {}     # conta -> {'quando', 'vendas'}
 _cache_lock = threading.Lock()
 
 
-def _listar(forcar=False):
+def _cliente(conta=''):
+    conta = conta or ml.token_padrao()
     with _cache_lock:
-        if forcar or _cache['vendas'] is None or time.time() - _cache['quando'] > config.CACHE_VENDAS_SEGUNDOS:
-            _cache['vendas'] = vendas.listar(_ml)
-            _cache['quando'] = time.time()
-        return _cache['vendas'], _cache['quando']
+        if conta not in _clientes:
+            _clientes[conta] = MLClient(token=conta or None)
+        return _clientes[conta]
+
+
+def _listar(forcar=False, conta=''):
+    """Vendas da conta (sem conta, a padrão), com cache curto por conta."""
+    conta = conta or ml.token_padrao()
+    cliente = _cliente(conta)
+    with _cache_lock:
+        c = _cache.setdefault(conta, {'quando': 0.0, 'vendas': None})
+        if forcar or c['vendas'] is None or time.time() - c['quando'] > config.CACHE_VENDAS_SEGUNDOS:
+            c['vendas'] = vendas.listar(cliente)
+            c['quando'] = time.time()
+        return c['vendas'], c['quando']
+
+
+class ContaInvalida(Exception):
+    pass
+
+
+def _conta_pedida():
+    """Conta do pedido (`conta` na URL ou no JSON); sem ela, a padrão do ml-app."""
+    corpo = request.get_json(silent=True) if request.is_json else None
+    conta = str(request.args.get('conta') or (corpo or {}).get('conta') or ml.token_padrao()).strip()
+    lista, _ = ml_contas.listar()
+    if conta != ml.token_padrao() and all(c['conta'] != conta for c in lista):
+        raise ContaInvalida(f'Conta {conta} não está no ml-tokens.')
+    return conta
 
 
 def criar_blueprint():
@@ -36,16 +64,27 @@ def criar_blueprint():
     def index():
         return render_template('etiquetas.html', pagina='/etiquetas/')
 
+    @app.errorhandler(ContaInvalida)
+    def conta_invalida(err):
+        return jsonify({'erro': str(err)}), 400
+
+    @app.get('/api/contas')
+    def api_contas():
+        lista, aviso = ml_contas.listar()
+        return jsonify({'contas': lista, 'padrao': ml.token_padrao(), 'aviso': aviso})
+
     @app.get('/api/vendas')
     def api_vendas():
+        conta = _conta_pedida()
         try:
-            lista, quando = _listar(forcar=request.args.get('atualizar') == '1')
+            lista, quando = _listar(forcar=request.args.get('atualizar') == '1', conta=conta)
         except MLError as err:
             log.error('Falha ao listar vendas: %s', err)
             return jsonify({'erro': str(err)}), 502
         job = processamento.em_andamento()
         em_lote = {v['venda'] for v in job['vendas']} if job else set()
         return jsonify({
+            'conta': conta,
             'atualizado_em': quando,
             'vendas': [{**v, 'em_processamento': v['venda'] in em_lote} for v in lista],
         })
@@ -60,7 +99,7 @@ def criar_blueprint():
         if len(cods) > vendas.MAX_PERSONALIZADO:
             return jsonify({'erro': f'No máximo {vendas.MAX_PERSONALIZADO} vendas por lote.'}), 400
         try:
-            achadas, problemas = vendas.buscar(_ml, cods)
+            achadas, problemas = vendas.buscar(_cliente(_conta_pedida()), cods)
         except MLError as err:
             return jsonify({'erro': str(err)}), 502
         job = processamento.em_andamento()
@@ -76,13 +115,14 @@ def criar_blueprint():
         pedidas = set(ordem)
         if not pedidas:
             return jsonify({'erro': 'Nenhuma venda selecionada.'}), 400
+        conta = _conta_pedida()
         try:
             if dados.get('personalizado'):  # confere de novo, venda por venda, inclusive as já impressas
                 if len(pedidas) > vendas.MAX_PERSONALIZADO:
                     return jsonify({'erro': f'No máximo {vendas.MAX_PERSONALIZADO} vendas por lote.'}), 400
-                lista, _ = vendas.buscar(_ml, ordem)
+                lista, _ = vendas.buscar(_cliente(conta), ordem)
             else:
-                lista, _ = _listar(forcar=True)  # confere com a situação atual antes de emitir
+                lista, _ = _listar(forcar=True, conta=conta)  # confere com a situação atual antes de emitir
         except MLError as err:
             return jsonify({'erro': str(err)}), 502
         pedidas_lista = [v for v in lista if str(v['venda']) in pedidas]
@@ -92,7 +132,7 @@ def criar_blueprint():
         if not escolhidas:
             return jsonify({'erro': 'As vendas selecionadas não estão mais pendentes. Atualize a lista.'}), 409
         try:
-            job = processamento.criar(escolhidas)
+            job = processamento.criar(escolhidas, conta, ml_contas.rotulo(conta))
         except processamento.LoteEmAndamento as err:
             return jsonify({'erro': str(err)}), 409
         return jsonify(job), 202
@@ -104,8 +144,9 @@ def criar_blueprint():
         pedidas = {str(x) for x in (request.get_json(silent=True) or {}).get('vendas') or []}
         if not pedidas:
             return jsonify({'erro': 'Nenhuma venda selecionada.'}), 400
+        conta = _conta_pedida()
         try:
-            lista, _ = _listar(forcar=True)  # confere a situação atual antes de emitir
+            lista, _ = _listar(forcar=True, conta=conta)  # confere a situação atual antes de emitir
         except MLError as err:
             return jsonify({'erro': str(err)}), 502
         job = processamento.em_andamento()
@@ -114,9 +155,9 @@ def criar_blueprint():
                       and v['situacao'] == vendas.NF_PENDENTE and not v.get('sem_dados_fiscais')]
         if not escolhidas:
             return jsonify({'erro': 'Nenhuma das vendas selecionadas está aguardando NF. Atualize a lista.'}), 409
-        resultado = processamento.emitir_avulso(_ml, escolhidas)
+        resultado = processamento.emitir_avulso(_cliente(conta), escolhidas)
         with _cache_lock:
-            _cache['vendas'] = None  # a próxima lista já mostra as notas pedidas
+            _cache.pop(conta, None)  # a próxima lista já mostra as notas pedidas
         return jsonify({'resultado': resultado})
 
     @app.get('/api/job')
@@ -168,7 +209,7 @@ def criar_blueprint():
 
     @app.get('/api/historico')
     def api_historico():
-        return jsonify(processamento.historico())
+        return jsonify(processamento.historico(_conta_pedida()))
 
     @app.get('/arquivos/<pasta>/<nome>')
     def arquivo(pasta, nome):

@@ -13,7 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from app.etiquetas import config, discord, estado, mensagem, pdfs
-from app.etiquetas.ml import MLError
+from app import ml as ml_padrao
+from app.etiquetas.ml import MLClient, MLError
 
 log = logging.getLogger('processamento')
 
@@ -36,13 +37,15 @@ def em_andamento():
     return job if job and job.get('status') in ATIVOS else None
 
 
-def criar(vendas):
-    """Cria o lote (chamado pelo site). vendas: itens de vendas.listar()."""
+def criar(vendas, conta='', conta_rotulo=''):
+    """Cria o lote (chamado pelo site). vendas: itens de vendas.listar(); conta: token do ml-tokens."""
     with estado.trava('job'):
         if em_andamento():
             raise LoteEmAndamento('Já existe um processamento em andamento.')
         job = {
             'id': estado.carimbo() + estado.agora().strftime('%S'),
+            'conta': conta or ml_padrao.token_padrao(),
+            'conta_rotulo': conta_rotulo or conta or ml_padrao.token_padrao(),
             'status': 'fila',
             'criado_em': estado.agora().isoformat(),
             'aviso_demora': False,
@@ -122,6 +125,12 @@ def _conferir(ml, job, v):
     if e.get('status') == 'ready_to_ship' and sub in LIBERADA:
         v['etapa'] = 'pronta'
         return
+    if e.get('status') == 'pending' and sub in ('buffered', 'manufacturing'):
+        dia = ((e.get('lead_time') or {}).get('buffering') or {}).get('date')
+        v['etapa'] = 'erro'
+        v['erro'] = 'O ML ainda não liberou a etiqueta' + (
+            f' (libera em {dia[8:10]}/{dia[5:7]}).' if dia else ' (produto em fabricação).')
+        return
     if e.get('status') != 'ready_to_ship' or sub != 'invoice_pending':
         v['etapa'] = 'erro'
         v['erro'] = f"Envio em {e.get('status')}/{sub}: não dá para imprimir agora."
@@ -200,7 +209,7 @@ def _encerrar_cancelado(job):
     resultado = {'cancelado': True, 'pasta': ts, 'danfe': None, 'etiquetas': None, 'mensagem': None,
                  'avisos': [], 'estoque': None, 'erros': []}
     estado.gravar_json(pasta / 'resultado.json', {
-        'id': ts, 'criado_em': estado.agora().isoformat(), **resultado,
+        'id': ts, 'criado_em': estado.agora().isoformat(), 'conta': job.get('conta'), **resultado,
         'vendas': [{k: v.get(k) for k in ('venda', 'pedidos', 'comprador', 'nf', 'itens', 'total', 'etapa')}
                    for v in job['vendas']],
     })
@@ -239,7 +248,7 @@ def _gerar_saida(ml, job):
     resultado.update(pasta=ts, mensagem=texto, estoque=mensagem.estoque_para(vendidos))
     resultado['avisos'] += avisos
     estado.gravar_json(pasta / 'resultado.json', {
-        'id': ts, 'criado_em': estado.agora().isoformat(), **resultado,
+        'id': ts, 'criado_em': estado.agora().isoformat(), 'conta': job.get('conta'), **resultado,
         'vendas': [{k: v[k] for k in ('venda', 'pedidos', 'comprador', 'nf', 'itens', 'total')} for v in prontas],
     })
     return resultado
@@ -303,7 +312,9 @@ def rodar(ml):
     job = em_andamento()
     if not job:
         return
-    log.info('Processando lote %s (%d venda(s))', job['id'], len(job['vendas']))
+    if job.get('conta') and job['conta'] != (ml.token_nome or ml_padrao.token_padrao()):
+        ml = MLClient(token=job['conta'])  # lote de outra conta do ml-tokens
+    log.info('Processando lote %s (%d venda(s), conta %s)', job['id'], len(job['vendas']), job.get('conta') or '-')
     job['status'] = 'processando'
     job.setdefault('iniciado_em', estado.agora().isoformat())
     _salvar(job)
@@ -369,12 +380,15 @@ def baixas_de(pasta):
     return r.get('baixas') or []
 
 
-def historico():
+def historico(conta=None):
+    """Lotes do histórico, do mais novo ao mais antigo. Com conta, só os dela (os antigos, sem conta,
+    são da conta padrão)."""
+    padrao = ml_padrao.token_padrao()
     itens = []
     if config.OUTPUT_DIR.exists():
         for pasta in sorted(config.OUTPUT_DIR.iterdir(), reverse=True):
             r = estado.ler_json(pasta / 'resultado.json')
-            if r:
+            if r and (conta is None or (r.get('conta') or padrao) == conta):
                 itens.append(r)
     return itens
 

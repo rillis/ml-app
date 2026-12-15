@@ -10,6 +10,7 @@ NF_PENDENTE = 'nf_pendente'
 GERANDO_NF = 'gerando_nf'                    # NF pedida, esperando a SEFAZ autorizar
 AGUARDANDO_ETIQUETA = 'aguardando_etiqueta'  # NF autorizada, o ML ainda não liberou a etiqueta
 PRONTA = 'pronta'
+A_LIBERAR = 'a_liberar'  # o ML segura o envio e já informa o dia em que libera a etiqueta
 NOTA_RECUSADA = ('canceled', 'rejected', 'error', 'denied')
 IMPRESSA = 'impressa'  # só no lote personalizado: a etiqueta já saiu e vai ser reimpressa
 SUBSTATUS = {'invoice_pending': NF_PENDENTE, 'ready_to_print': PRONTA}
@@ -100,8 +101,13 @@ def listar(ml, dias=None):
         if envio_id in _finais:
             continue
         e = envios[envio_id]
-        situacao = SUBSTATUS.get(e.get('substatus'))
-        if e.get('status') != 'ready_to_ship' or not situacao:
+        if e.get('status') == 'pending' and e.get('substatus') == 'buffered' and libera_em(e):
+            situacao = A_LIBERAR  # em fabricação ou sem data ficam de fora
+        elif e.get('status') == 'ready_to_ship':
+            situacao = SUBSTATUS.get(e.get('substatus'))
+        else:
+            situacao = None
+        if not situacao:
             continue
         if (e.get('logistic') or {}).get('type') == 'fulfillment':
             continue
@@ -115,10 +121,17 @@ def listar(ml, dias=None):
     return vendas
 
 
+def libera_em(e):
+    """Dia (AAAA-MM-DD) em que o ML libera a etiqueta de um envio segurado, se ele informa."""
+    data = ((e.get('lead_time') or {}).get('buffering') or {}).get('date')
+    return data[:10] if data else None
+
+
 def _montar(pedidos, envio_id, e, situacao):
     p0 = pedidos[0]
     entrega = ((e.get('lead_time') or {}).get('estimated_delivery_time') or {}).get('date')
     return {
+        'libera_em': libera_em(e) if situacao == A_LIBERAR else None,
         'venda': p0.get('pack_id') or p0['id'],
         'pedidos': [p['id'] for p in pedidos],
         'envio_id': envio_id,
