@@ -1,12 +1,13 @@
 """Etiquetas: página, lista das vendas, processamento em lote e os PDFs (em /etiquetas/)."""
+import io
 import logging
 import re
 import threading
 import time
 
-from flask import Blueprint, abort, jsonify, render_template, request, send_from_directory
+from flask import Blueprint, abort, jsonify, render_template, request, send_file, send_from_directory
 
-from app.etiquetas import config, mensagem, processamento, vendas
+from app.etiquetas import config, mensagem, pdfs, processamento, vendas
 from app import ml
 from app.etiquetas.ml import MLClient, MLError
 from app.ferias import contas as ml_contas
@@ -231,6 +232,12 @@ def criar_blueprint():
     def arquivo(pasta, nome):
         if not RE_PASTA.match(pasta) or '/' in nome or nome.startswith('.') or not nome.endswith('.pdf'):
             abort(404)
+        if request.args.get('so_etiquetas') == '1':  # sem as páginas de resumo do ML
+            caminho = config.OUTPUT_DIR / pasta / nome
+            if not caminho.is_file():
+                abort(404)
+            return send_file(io.BytesIO(pdfs.so_etiquetas(caminho)), mimetype='application/pdf', as_attachment=True,
+                             download_name=nome[:-4] + '_so_etiquetas.pdf')
         return send_from_directory(config.OUTPUT_DIR / pasta, nome, as_attachment=True)
 
 

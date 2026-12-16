@@ -564,7 +564,10 @@ function mostrarResultado(res, job = null) {
 
     const downloads = [];
     if (res.danfe) downloads.push(el('a', { class: CLASSE_PRIMARIO, href: urlArquivo(res.pasta, res.danfe) }, '⬇ DANFEs'));
-    if (res.etiquetas) downloads.push(el('a', { class: CLASSE_PRIMARIO, href: urlArquivo(res.pasta, res.etiquetas) }, '⬇ Etiquetas + resumo'));
+    if (res.etiquetas) {
+        downloads.push(el('a', { class: CLASSE_PRIMARIO, href: urlArquivo(res.pasta, res.etiquetas) }, '⬇ Etiquetas + resumo'));
+        downloads.push(el('a', { class: CLASSE_BOTAO, href: urlArquivo(res.pasta, res.etiquetas) + '?so_etiquetas=1' }, '⬇ Etiquetas'));
+    }
     $('#resDownloads').replaceChildren(...downloads);
 
     $('#resErros').replaceChildren(...erros.map((e) => alerta('erro', (e.comprador ? `${e.comprador} (venda ${e.venda}): ` : '') + e.erro)));

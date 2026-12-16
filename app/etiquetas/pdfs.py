@@ -24,8 +24,23 @@ def gerar_danfes(ml, invoice_ids, destino):
 
 
 def _eh_etiqueta(pagina):
-    """Etiqueta é 10x15 cm (~283x425 pt); o resumo vem em A4."""
-    return max(float(pagina.mediabox.width), float(pagina.mediabox.height)) < 500
+    """Etiqueta 10x15 cm (~283x425 pt) é sempre etiqueta. Página maior pode ser o resumo (A4) ou etiquetas
+    em A4, conforme a configuração de impressão da conta no ML: o resumo é a que lista SKU e quantidade."""
+    if max(float(pagina.mediabox.width), float(pagina.mediabox.height)) < 500:
+        return True
+    texto = pagina.extract_text() or ''
+    return not ('SKU:' in texto and 'Quantidade:' in texto)
+
+
+def so_etiquetas(origem):
+    """PDF (bytes) só com as páginas de etiqueta de origem, sem o resumo do ML."""
+    writer = PdfWriter()
+    for pagina in PdfReader(origem).pages:
+        if _eh_etiqueta(pagina):
+            writer.add_page(pagina)
+    saida = io.BytesIO()
+    writer.write(saida)
+    return saida.getvalue()
 
 
 def gerar_etiquetas(ml, envio_ids, pasta):

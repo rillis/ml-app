@@ -260,3 +260,23 @@ def test_texto_para_copiar_sem_saudacao_e_com_dia_a_liberar():
          'itens': [{'sku': 'ABC-002', 'qtd': 2}]},
     ])
     assert texto == '- Fulano: 1x ABC-001\n- Libera 23/12: *2x* ABC-002 *(duas unidades)*'
+
+
+
+def test_so_etiquetas_tira_o_resumo(tmp_path, monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+    from pypdf._page import PageObject
+    from app.etiquetas import pdfs
+    import io
+
+    w = PdfWriter()
+    w.add_blank_page(283, 425)   # etiqueta 10x15
+    w.add_blank_page(842, 595)   # etiquetas em A4 (conta configurada assim no ML)
+    w.add_blank_page(595, 842)   # resumo A4
+    origem = tmp_path / 'labels.pdf'
+    with open(origem, 'wb') as f:
+        w.write(f)
+    textos = {842: 'Envio: 1 / Fulano', 595: 'Envio: 1 / Fulano / SKU: ABC-001 / Quantidade: 1'}
+    monkeypatch.setattr(PageObject, 'extract_text', lambda self, *a, **k: textos[round(float(self.mediabox.width))])
+    paginas = PdfReader(io.BytesIO(pdfs.so_etiquetas(origem))).pages
+    assert [round(float(p.mediabox.width)) for p in paginas] == [283, 842]
