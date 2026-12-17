@@ -36,6 +36,15 @@
 
         <div id="resumo" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6"></div>
 
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+                <h2 class="text-base font-semibold text-gray-200">💲 Lote do preço antigo</h2>
+                <p id="loteResumo" class="text-sm text-gray-400 mt-1"></p>
+            </div>
+            <button id="btnFoto" onclick="tirarFoto()" title="Atualiza o estoque e guarda as unidades de agora como do preço antigo"
+                    class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-300 hover:text-blue-400 disabled:opacity-60 disabled:cursor-wait rounded-lg px-3 py-2 text-sm transition-colors whitespace-nowrap">📸 Nova foto</button>
+        </section>
+
         <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
             <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
                 <h2 class="text-lg font-semibold text-gray-200">Sugestão por anúncio</h2>
@@ -63,12 +72,18 @@
                 </table>
             </div>
         </section>
+
+        <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
+            <h2 class="text-lg font-semibold text-gray-200 mb-1">Avisos de estoque</h2>
+            <p class="text-xs text-gray-500 mb-4">Últimos 30 dias, vistos a cada atualização. Só o fim do lote do preço antigo vai ao Discord.</p>
+            <ul id="avisos" class="divide-y divide-gray-700/60 text-sm"></ul>
+        </section>
     </div>
 
 <script>
 const PADRAO = { ciclo: 14, prazo: 3, seguranca: 7 };
 const CHAVE_PARAMETROS = 'full-parametros';
-let dados = { anuncios: [], vendas: [], local: {}, sincronizacao: {} };
+let dados = { anuncios: [], vendas: [], local: {}, sincronizacao: {}, lote: {}, fotoEm: null, avisos: [] };
 let linhasEnvio = [];
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
@@ -136,8 +151,17 @@ function calcular() {
         // Sem venda nos últimos 60 dias: com estoque, parar de mandar; sem estoque, tirar do Full (vender pelo normal)
         const situacao = porDia === 0 ? (disponivel > 0 ? 'parar' : 'normal') : folga <= 0 ? 'atrasado' : noEnvio ? 'ciclo' : 'ok';
         const limite = Number.isFinite(folga) ? somarDias(hoje, Math.max(0, Math.floor(folga))) : null;
+        // Lote do preço antigo (por estoque): o que resta e quando acaba no ritmo de venda
+        const lote = dados.lote[grupo[0].inventory];
+        let loteInfo = null;
+        if (lote) {
+            const restam = Math.max(0, lote.qtd - lote.vendidas);
+            const fim = lote.acabouEm ? (lote.precoMudadoEm ? 'mudado' : 'mudar') : 'antigo';
+            const diasLote = porDia > 0 ? restam / porDia : Infinity;
+            loteInfo = { ...lote, restam, fim, diasLote, fimEm: Number.isFinite(diasLote) ? somarDias(hoje, Math.floor(diasLote)) : null };
+        }
         grupo.forEach((l, k) => Object.assign(l, {
-            principal: k === 0, grupo: grupo.length, demandaGrupo: porDia, cobertura, folga, quantidade, noEnvio: noEnvio && k === 0,
+            loteInfo, principal: k === 0, grupo: grupo.length, demandaGrupo: porDia, cobertura, folga, quantidade, noEnvio: noEnvio && k === 0,
             noEnvioGrupo: noEnvio, situacao, limite,
         }));
     });
@@ -171,6 +195,69 @@ function mostrarSeguraAte() {
         + `<span class="ml-2 font-normal text-xs text-gray-400">chega ${DIAS_SEMANA[paraData(chega).getDay()]} ${dataCurta(chega)}</span>`;
 }
 
+const dataHora = t => t ? `${dataCurta(t.slice(0, 10))} às ${t.slice(11, 16)}` : '';
+
+function textoLote(l) {
+    const t = l.loteInfo;
+    if (!t || !l.principal) return '';
+    if (t.fim === 'mudar') return `<div class="text-xs text-red-300">lote do preço antigo acabou em ${dataHora(t.acabouEm)}: mudar o preço</div>`;
+    if (t.fim === 'mudado') return `<div class="text-xs text-emerald-300/80">preço novo desde ${dataHora(t.precoMudadoEm)}</div>`;
+    const quando = t.fimEm ? ` · acaba ~${dataCurta(t.fimEm)}` : '';
+    const cor = t.diasLote <= 7 ? 'text-amber-300' : 'text-gray-400';
+    return `<div class="text-xs ${cor}">preço antigo: restam ${t.restam} de ${t.qtd}${quando}</div>`;
+}
+
+function mostrarLote(linhas) {
+    const el = document.getElementById('loteResumo');
+    if (!dados.fotoEm) { el.textContent = 'Sem foto. Tire a foto quando o preço novo valer: o que está no Full agora fica como preço antigo.'; return; }
+    const principais = linhas.filter(l => l.principal && l.loteInfo);
+    const mudar = principais.filter(l => l.loteInfo.fim === 'mudar').length;
+    const antigos = principais.filter(l => l.loteInfo.fim === 'antigo').length;
+    const semana = principais.filter(l => l.loteInfo.fim === 'antigo' && l.loteInfo.diasLote <= 7).length;
+    el.innerHTML = [`Foto de ${dataHora(dados.fotoEm)}`, `${antigos} ainda no preço antigo`,
+        semana ? `<span class="text-amber-300">${semana} acaba${semana > 1 ? 'm' : ''} em até 7 dias</span>` : '',
+        mudar ? `<span class="text-red-300 font-semibold">${mudar} precisa${mudar > 1 ? 'm' : ''} de preço novo</span>` : '']
+        .filter(Boolean).join(' · ');
+}
+
+const TIPO_AVISO = {
+    entrou: a => `📦 Entrou <span class="text-emerald-300 font-semibold">+${a.qtd}</span>`,
+    zerou: () => '⚠️ <span class="text-amber-300">Zerou no Full</span>',
+    lote_antigo: () => '💲 <span class="text-red-300 font-semibold">Lote do preço antigo acabou</span>',
+};
+
+function mostrarAvisos() {
+    const lista = dados.avisos || [];
+    document.getElementById('avisos').innerHTML = lista.length ? lista.slice(0, 100).map(a => `<li class="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span class="text-xs text-gray-500 tabular-nums w-24 shrink-0">${dataHora(a.em)}</span>
+            <span>${(TIPO_AVISO[a.tipo] || (() => esc(a.tipo)))(a)}</span>
+            <span class="font-semibold text-gray-200">${a.sku ? esc(a.sku) : '<span class="text-gray-500">(sem SKU)</span>'}</span>
+            <span class="text-xs text-gray-500 tabular-nums">${esc(a.anuncio)}</span>
+        </li>`).join('') : '<li class="py-4 text-center text-gray-500">Nenhum aviso nos últimos 30 dias.</li>';
+}
+
+async function tirarFoto() {
+    const texto = dados.fotoEm
+        ? `Trocar a foto de ${dataHora(dados.fotoEm)} por uma nova? Tudo que está no Full agora passa a contar como preço antigo.`
+        : 'Tirar a foto agora? Tudo que está no Full agora passa a contar como preço antigo.';
+    if (!confirm(texto)) return;
+    const botao = document.getElementById('btnFoto');
+    botao.disabled = true;
+    botao.textContent = '⏳ Atualizando...';
+    try {
+        const r = await fetch('/full/api/foto', { method: 'POST' });
+        const resposta = await r.json();
+        if (!r.ok) throw new Error(resposta.error || 'Falha na foto');
+        ML.toast(`Foto tirada: ${resposta.lotes} estoques no preço antigo.`, 'sucesso');
+    } catch (e) {
+        ML.toast(e.message, 'erro');
+    } finally {
+        await carregar();
+        botao.disabled = false;
+        botao.textContent = '📸 Nova foto';
+    }
+}
+
 function renderizar() {
     const { ciclo } = parametros();
     mostrarSeguraAte();
@@ -181,6 +268,8 @@ function renderizar() {
     const hoje = paraTexto(new Date());
     const unidades = linhasEnvio.reduce((t, l) => t + l.quantidade, 0);
     const zerados = comVenda.filter(l => l.disponivel === 0).length;
+    mostrarLote(linhas);
+    mostrarAvisos();
 
     let proximoTexto = '—', proximoDetalhe = 'nenhum anúncio com vendas', destaque = '';
     if (proximo) {
@@ -222,9 +311,11 @@ function renderizar() {
                     <span class="font-semibold text-gray-100 break-all sm:break-normal">${l.sku ? esc(l.sku) : '<span class="text-gray-500">(sem SKU)</span>'}</span>
                     ${l.principal || l.situacao === 'parar' || l.situacao === 'normal' ? `<span class="text-[11px] px-1.5 py-0.5 rounded border ${classe} whitespace-nowrap">${rotulo}</span>` : ''}
                     ${l.ativo ? '' : '<span class="text-[11px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400 whitespace-nowrap">pausado</span>'}
+                    ${l.principal && l.loteInfo && l.loteInfo.fim === 'mudar' ? '<span class="text-[11px] px-1.5 py-0.5 rounded border bg-red-900/60 text-red-200 border-red-500/40 whitespace-nowrap">Mudar preço</span>' : ''}
                 </div>
                 <div class="text-xs truncate sm:max-w-md"><button type="button" onclick="copiarCodigo('${esc(l.anuncio)}')" title="Copiar código do anúncio" class="text-blue-400 hover:text-blue-300 tabular-nums cursor-copy">${esc(l.anuncio)}</button><a href="${link}" target="_blank" rel="noopener" title="Abrir anúncio em nova guia" aria-label="Abrir anúncio ${esc(l.anuncio)} em nova guia" class="inline-block ml-1 px-0.5 text-gray-400 hover:text-blue-300">↗</a><span class="text-gray-500" title="${esc(l.titulo)}"> · ${esc(l.titulo)}</span></div>
                 ${dividido}
+                ${textoLote(l)}
                 ${emOutro(l) > 0 ? `<div class="text-xs text-sky-300">outro anúncio deste SKU tem ${emOutro(l)} no Full</div>` : ''}
             </td>
             <td class="py-2 px-2 sm:px-3 text-right tabular-nums">${l.disponivel}${l.indisponivel ? `<div class="text-[11px] text-gray-500" title="Unidades no Full que não estão à venda">+${l.indisponivel} indisp.</div>` : ''}</td>

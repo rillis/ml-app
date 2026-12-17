@@ -32,3 +32,7 @@ BOLETOS_CARGO_ATENCAO = os.getenv('BOLETOS_CARGO_ATENCAO', '')
 # Férias: resumo de cada rodada no Discord e cargo marcado quando há falha
 FERIAS_DISCORD_WEBHOOK = os.getenv('FERIAS_DISCORD_WEBHOOK', '')
 FERIAS_DISCORD_MENCAO = os.getenv('FERIAS_DISCORD_MENCAO', '')
+
+# Full: aviso quando o lote do preço antigo acaba, com o cargo marcado
+FULL_DISCORD_WEBHOOK = os.getenv('FULL_DISCORD_WEBHOOK', '')
+FULL_DISCORD_CARGO = os.getenv('FULL_DISCORD_CARGO', '')

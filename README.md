@@ -86,9 +86,14 @@ Sugestão por anúncio, com os parâmetros da tela (ciclo, prazo e segurança, g
 
 Unidades já enviadas que o ML ainda não recebeu não aparecem na API, então não entram na conta.
 
+**Lote do preço antigo:** o botão "Nova foto" atualiza tudo e guarda, por estoque Full, as unidades disponíveis naquela hora (as indisponíveis ficam de fora). Essas unidades são do preço antigo. As vendas pelo Full depois da foto abatem o lote, e o que entra depois é do preço novo. Cada linha mostra quantas restam e quando devem acabar, no ritmo de venda. Quando o lote acaba, a linha fica com "Mudar preço" e vai um aviso ao Discord (`FULL_DISCORD_WEBHOOK`, com o cargo `FULL_DISCORD_CARGO`), uma vez por anúncio. Sem webhook, o aviso sai na primeira conferência depois que ele for configurado. Quando o preço de todos os anúncios do estoque sobe acima do da foto, a linha passa para "preço novo". A conferência roda no fim de cada atualização do estoque Full (botão Atualizar e agendador das 23:55).
+
+**Avisos de estoque:** a cada atualização, a aba compara o estoque com a leitura anterior e lista o que entrou (o total, somando disponível e indisponível, mais o que foi vendido no meio) e o que zerou. Esses avisos ficam só na tela, nos últimos 30 dias.
+
 ```bash
 mysql < sql/migracoes/2026-11-17-full-estoque.sql
 mysql < sql/migracoes/2026-11-18-anuncios-extintos.sql
+mysql < sql/migracoes/2026-12-17-full-lote-antigo.sql
 ```
 
 ## Férias (`/ferias/`)
