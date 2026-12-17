@@ -86,11 +86,17 @@ def test_mediacao_so_com_mensagem_nao_precisa_de_acao():
                     {'id': 2, 'stage': 'dispute', 'players': [{'user_id': 1, 'available_actions': [
                         {'action': 'send_message_to_mediator', 'mandatory': False, 'due_date': None},
                         {'action': 'refund', 'mandatory': False, 'due_date': None}]}]},
+                    # Revisar devolução: no Full é o ML que revisa; fora do Full é do vendedor
+                    {'id': 3, 'stage': 'dispute', 'fulfilled': True, 'players': [{'user_id': 1, 'available_actions': [
+                        {'action': 'return_review_ok', 'mandatory': False, 'due_date': None},
+                        {'action': 'return_review_fail', 'mandatory': False, 'due_date': None}]}]},
+                    {'id': 4, 'stage': 'dispute', 'fulfilled': False, 'players': [{'user_id': 1, 'available_actions': [
+                        {'action': 'return_review_ok', 'mandatory': False, 'due_date': None}]}]},
                 ]}
             raise AssertionError(caminho)
     r = ml.reclamacoes(ML(), {}, {})
     precisa = {c['id']: c['precisa'] for c in r['lista']}
-    assert precisa == {1: False, 2: True} and r['acao'] == 1
+    assert precisa == {1: False, 2: True, 3: False, 4: True} and r['acao'] == 2
 
 
 def test_html_da_fila_escapa_e_linka():

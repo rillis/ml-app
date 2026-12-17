@@ -83,11 +83,13 @@ def reclamacoes(ml, motivos, pedidos):
         acoes, acoes_reais, prazo, obrigatoria = [], [], None, False
         for a in (eu or {}).get('available_actions') or []:
             acoes.append(ACOES.get(a['action'], a['action']))
-            if not a['action'].startswith('send_message_to_'):
-                acoes_reais.append(a['action'])
             obrigatoria = obrigatoria or bool(a.get('mandatory'))
             if a.get('due_date') and (prazo is None or a['due_date'] < prazo):
                 prazo = a['due_date']
+            # Mensagem é opcional; no Full quem revisa a devolução é o depósito do ML
+            if not (a['action'].startswith('send_message_to_')
+                    or (c.get('fulfilled') and a['action'].startswith('return_review_'))):
+                acoes_reais.append(a['action'])
 
         motivo_id = c.get('reason_id') or ''
         if motivo_id and motivo_id not in motivos:
