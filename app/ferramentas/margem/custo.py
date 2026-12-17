@@ -2,9 +2,15 @@
 
 Uso (no servidor):  python -m app.ferramentas.margem.custo [--coleta margem/saidas/margem-....xlsx]
 
-Não chama a API do ML. Gera margem/saidas/custo-AAAA-MM-DD_HHMM.xlsx com custo, custo com desconto,
-lucro, margem, imposto, lucro líquido e preco_sugerido (preço de venda que dá a margem alvo com a
-taxa, adc e frete atuais).
+Gera margem/saidas/custo-AAAA-MM-DD_HHMM.xlsx com custo, custo com desconto, lucro, margem, imposto,
+lucro líquido e preco_sugerido.
+
+preco_sugerido é o menor preço que dá a margem alvo com a tarifa e o custo de envio da faixa desse preço:
+o ML muda o frete nos degraus de DEGRAUS e a tarifa também pode mudar (ex.: menor a partir de R$ 150).
+Quando a conta cai perto de um degrau ou em outra faixa, pergunta ao ML a tarifa e o envio da outra faixa
+(guardados no banco da busca, então o próximo cálculo da mesma busca não pergunta de novo).
+Ao lado sai custo_simples-AAAA-MM-DD_HHMM.xlsx, do jeito antigo: o sugerido com a taxa, adc e frete
+do preço atual, sem perguntar nada ao ML.
 A margem alvo é a soma de MARGEM_LUCRO + MARGEM_GORDURA + MARGEM_IMPOSTO do .env (padrão 9,5% + 0,5% + 8%).
 A margem é antes do imposto e é comparada com essa soma; o imposto (preço × MARGEM_IMPOSTO) e o lucro
 líquido (lucro − imposto) aparecem em colunas à parte.
@@ -33,15 +39,19 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from app.ferramentas.comum import ml
 from app.ferramentas.comum.ml import BASE
 from app.ferramentas.comum.env import margem_meta, partes_meta
 from app.ferramentas.comum.tabela import APELIDOS, PRECOS, Tabela, carregar_apelidos, carregar_precos, linhas
-from app.ferramentas.margem.coleta import tipo_de
+from app.ferramentas.margem.coleta import abrir_db, custo_envio, taxa_de, tipo_de
 
 DIR = BASE / 'margem'  # dados da margem
 SAIDAS = DIR / 'saidas'
 DESCONTO = 0.15     # desconto do fornecedor
 TOLERANCIA = 0.001  # fica destacado fora de META ± TOLERANCIA (0,1 p.p.)
+DEGRAUS = (19, 49, 79, 100, 120, 150, 200)  # preços em que o ML muda o custo de envio (e às vezes a tarifa)
+FRETE_GRATIS_DESDE = 79  # a partir daqui o frete grátis é obrigatório
+JANELA = 0.12  # sugerido até 12% acima de um degrau: confere se a faixa de baixo também dá a margem
 
 
 def sugerido(preco, taxa, adc, frete, custo_desc, meta, gratis):
@@ -49,6 +59,115 @@ def sugerido(preco, taxa, adc, frete, custo_desc, meta, gratis):
     if gratis:
         return preco
     return round((adc + frete + custo_desc) / (1 - taxa - meta), 2)
+
+
+def faixa(preco):
+    """Índice da faixa de preço: 0 abaixo do primeiro degrau, len(DEGRAUS) a partir do último."""
+    return sum(preco >= d for d in DEGRAUS)
+
+
+def limites(k):
+    """(de, até) da faixa k: de <= preço < até."""
+    return (DEGRAUS[k - 1] if k > 0 else 0.0), (DEGRAUS[k] if k < len(DEGRAUS) else float('inf'))
+
+
+def referencia(k):
+    """Preço usado para perguntar ao ML a tarifa e o envio da faixa k (vale para a faixa toda)."""
+    de, ate = limites(k)
+    return de if k > 0 else round(ate - 0.01, 2)
+
+
+def sugerido_faixas(preco, taxa, envio, custo_desc, meta, consulta):
+    """Menor preço que dá a margem alvo com a tarifa e o envio (adc + frete) da faixa desse preço.
+
+    taxa e envio são os do preço atual; consulta(k) devolve (taxa, envio) de outra faixa k e só é chamada
+    quando a conta passa por ela. Devolve (preço, taxa, envio, piso) ou None se nenhuma faixa dá a margem;
+    piso é o degrau quando o preço ficou nele (a conta da faixa dava menos que o começo dela), senão 0."""
+    dados = {faixa(preco): (taxa, envio)}
+
+    def da(k):
+        if k not in dados:
+            dados[k] = consulta(k)
+        return dados[k]
+
+    def conta(t, e):
+        return round((e + custo_desc) / (1 - t - meta), 2) if 1 - t - meta > 0 else float('inf')
+
+    s0 = conta(taxa, envio)
+    k0 = min(faixa(s0), len(DEGRAUS))
+    fila = [k0]
+    if k0 > 0 and s0 < limites(k0)[0] * (1 + JANELA):
+        fila.append(k0 - 1)  # logo acima de um degrau: a faixa de baixo pode dar um preço menor
+    vistos, opcoes = set(), []
+    while fila:
+        k = fila.pop()
+        if k in vistos or not 0 <= k <= len(DEGRAUS):
+            continue
+        vistos.add(k)
+        t, e = da(k)
+        s = conta(t, e)
+        de, ate = limites(k)
+        p = max(s, de)
+        if p < ate:
+            opcoes.append((p, t, e, de if s < de else 0))
+        if s >= ate:
+            fila.append(k + 1)  # nessa faixa não dá: precisa de um preço maior
+        elif s < de:
+            fila.append(k - 1)  # a conta caiu abaixo da faixa: a de baixo pode dar
+    return min(opcoes) if opcoes else None
+
+
+class Faixas:
+    """Tarifa e envio dos anúncios em outras faixas de preço, perguntados ao ML só quando precisa.
+    Fica guardado no banco da busca (margem.db ou teste.db): taxas_preco e envio_preco."""
+
+    def __init__(self, db_path):
+        self.db = abrir_db(db_path) if db_path.exists() else None
+        self.itens = {} if self.db is None else {
+            r['id']: r for r in self.db.execute('SELECT id, category_id, listing_type_id, frete_gratis FROM itens')}
+        self._c = self._seller = None
+        self.erro = None  # primeira falha do ML: dali em diante fica o jeito antigo
+        self.usados = 0
+
+    def cliente(self):
+        if self._c is None:
+            self._c = ml.MLClient()
+            self._seller = ml.read_tokens().get('user_id') or self._c.get('/users/me')['id']
+        return self._c
+
+    def envio(self, codigo, preco, gratis):
+        row = self.db.execute('SELECT custo FROM envio_preco WHERE id=? AND preco=? AND gratis=?',
+                              (codigo, preco, int(gratis))).fetchone()
+        if row:
+            return row['custo']
+        c = self.cliente()
+        adc, frete = custo_envio(c, self._seller, codigo, gratis, preco)
+        self.db.execute('INSERT OR REPLACE INTO envio_preco VALUES (?, ?, ?, ?)', (codigo, preco, int(gratis), adc + frete))
+        self.db.commit()
+        return adc + frete
+
+    def consulta(self, codigo):
+        """consulta(k) -> (taxa, envio) do anúncio na faixa k, ou None se o anúncio não está no banco."""
+        it = self.itens.get(codigo)
+        if not it or not it['category_id'] or self.erro:
+            return None
+
+        def f(k):
+            p = referencia(k)
+            # o ML guarda a taxa por preço exato: o preço de referência da faixa vale para todos da categoria
+            taxa = taxa_de(self.db, _Preguicoso(self), it['category_id'], it['listing_type_id'], p) / 100
+            return taxa, self.envio(codigo, p, bool(it['frete_gratis']) or p >= FRETE_GRATIS_DESDE)
+        return f
+
+
+class _Preguicoso:
+    """Cliente que só conecta no ML quando a taxa não está guardada."""
+
+    def __init__(self, faixas):
+        self.faixas = faixas
+
+    def get(self, *a, **k):
+        return self.faixas.cliente().get(*a, **k)
 
 
 def simular(tab, sku, taxa, frete, adc, meta, imposto):
@@ -83,8 +202,9 @@ def tipos_do_banco():
     return tipos
 
 
-def calcular(coleta, tab, meta, imposto):
-    """Linhas da coleta com custo, margem e preços sugeridos já calculados (o que as fórmulas dão)."""
+def calcular(coleta, tab, meta, imposto, faixas=None):
+    """Linhas da coleta com custo, margem e preços sugeridos já calculados (o que as fórmulas dão).
+    preco_sugerido é pela faixa de preço quando faixas (Faixas) vem; preco_sugerido_simples, sempre o antigo."""
     saida = []
     do_banco = None
     for r in linhas(coleta):
@@ -103,30 +223,58 @@ def calcular(coleta, tab, meta, imposto):
             custo_desc = custo * (1 - DESCONTO)
             lucro = preco * (1 - taxa) - adc - frete - custo_desc  # antes do imposto
             valor_imposto = preco * imposto
-            sug = sugerido(preco, taxa, adc, frete, custo_desc, meta, gratis)
+            simples = sugerido(preco, taxa, adc, frete, custo_desc, meta, gratis)
+            sug, taxa_sug, envio_sug, piso = simples, taxa, adc + frete, 0
+            consulta = None if gratis or faixas is None else faixas.consulta(codigo)
+            if consulta:
+                try:
+                    r_faixa = sugerido_faixas(preco, taxa, adc + frete, custo_desc, meta, consulta)
+                except (ml.MLError, OSError) as e:  # sem ML: fica o jeito antigo
+                    faixas.erro, r_faixa = f'{codigo}: {e}', None
+                if r_faixa:
+                    sug, taxa_sug, envio_sug, piso = r_faixa
+                    faixas.usados += sug != simples
             linha.update(
                 custo_desc=round(custo_desc, 2), lucro=round(lucro, 2),
                 imposto=round(valor_imposto, 2), lucro_liquido=round(lucro - valor_imposto, 2),
                 margem=lucro / preco if preco > 0 else None,
                 preco_sugerido=sug, diferenca=round(sug - preco, 2),
-                diferenca_pct=abs(sug - preco) / preco if preco > 0 else None)
+                diferenca_pct=abs(sug - preco) / preco if preco > 0 else None,
+                taxa_sug=taxa_sug, envio_sug=round(envio_sug, 2), piso_sug=piso,
+                preco_sugerido_simples=simples, diferenca_simples=round(simples - preco, 2),
+                diferenca_pct_simples=abs(simples - preco) / preco if preco > 0 else None)
         saida.append(linha)
     return saida
 
 
-def planilha(dados, meta, imposto, arq):
+def planilha(dados, meta, imposto, arq, faixas=True):
+    """faixas=True: preco_sugerido pela faixa de preço (colunas U a W com a taxa, o envio e o piso da faixa);
+    False: o jeito antigo, com a taxa, adc e frete do preço atual."""
     wb = Workbook()
     ws = wb.active
     ws.title = 'margem'
     # A codigo, B sku, C titulo, D status, E so_gratis, F preco, G taxa, H adc, I frete, J custo,
     # K custo_desc, L lucro, M margem, N imposto, O lucro_liquido, P preco_sugerido, Q diferenca, R diferenca_pct,
-    # S tipo, T envio
+    # S tipo, T envio [, U taxa_sug, V envio_sug, W piso_sug]
     cab = ['codigo', 'sku', 'titulo', 'status', 'so_gratis', 'preco', 'taxa', 'adc', 'frete', 'custo',
            'custo_desc', 'lucro', 'margem', 'imposto', 'lucro_liquido', 'preco_sugerido', 'diferenca', 'diferenca_pct',
-           'tipo', 'envio']
+           'tipo', 'envio'] + (['taxa_sug', 'envio_sug', 'piso_sug'] if faixas else [])
     ws.append(cab)
     for n, d in enumerate(dados, start=2):
         tem = d['custo'] is not None
+        if not tem:
+            formula_sug = None
+        elif faixas:
+            # menor preço que dá a margem alvo com a taxa e o envio da faixa desse preço (U e V); se a conta
+            # cair abaixo do começo da faixa, fica no degrau (W)
+            formula_sug = f'=IF(E{n}="sim",F{n},MAX(W{n},ROUND((V{n}+K{n})/(1-U{n}-{meta}),2)))'
+        else:
+            # preço que dá a margem alvo (lucro + gordura + imposto) com a taxa, adc e frete atuais:
+            # P*(1-taxa) - adc - frete - custo_desc = META*P  ->  P = (adc+frete+custo_desc)/(1-taxa-META)
+            # anúncio só com itens grátis: a margem não importa, mantém o preço atual
+            formula_sug = f'=IF(E{n}="sim",F{n},ROUND((H{n}+I{n}+K{n})/(1-G{n}-{meta}),2))'
+        extra = [d.get('taxa_sug', d['taxa']), d.get('envio_sug', d['adc'] + d['frete']), d.get('piso_sug', 0)] \
+            if faixas and tem else []
         ws.append([
             d['codigo'], d['sku'], d['titulo'], d['status'], 'sim' if d['so_gratis'] else 'não',
             d['preco'], d['taxa'], d['adc'], d['frete'],
@@ -136,13 +284,10 @@ def planilha(dados, meta, imposto, arq):
             f'=IF(F{n}>0,L{n}/F{n},"")' if tem else None,
             f'=F{n}*{imposto}' if tem else None,  # imposto sobre o preço de venda
             f'=L{n}-N{n}' if tem else None,  # lucro líquido
-            # preço que dá a margem alvo (lucro + gordura + imposto) com a taxa, adc e frete atuais:
-            # P*(1-taxa) - adc - frete - custo_desc = META*P  ->  P = (adc+frete+custo_desc)/(1-taxa-META)
-            # anúncio só com itens grátis: a margem não importa, mantém o preço atual
-            f'=IF(E{n}="sim",F{n},ROUND((H{n}+I{n}+K{n})/(1-G{n}-{meta}),2))' if tem else None,
+            formula_sug,
             f'=P{n}-F{n}' if tem else None,  # preco_sugerido - preco
             f'=IF(F{n}>0,ABS(Q{n})/F{n},"")' if tem else None,  # |diferenca| / preco
-            d['tipo'], d['envio'],
+            d['tipo'], d['envio'], *extra,
         ])
 
     ult = ws.max_row
@@ -155,7 +300,10 @@ def planilha(dados, meta, imposto, arq):
         row[6].number_format = '0%'
         row[12].number_format = '0.00%'
         row[17].number_format = '0.00%'
-    for i, w in enumerate([16, 22, 50, 9, 10, 11, 7, 9, 9, 11, 11, 11, 9, 10, 13, 14, 11, 13, 10, 9], 1):
+        if faixas:
+            row[20].number_format = '0.0%'
+            row[21].number_format = row[22].number_format = '#,##0.00'
+    for i, w in enumerate([16, 22, 50, 9, 10, 11, 7, 9, 9, 11, 11, 11, 9, 10, 13, 14, 11, 13, 10, 9, 9, 10, 9], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = 'C2'
     ws.auto_filter.ref = ws.dimensions
@@ -186,7 +334,14 @@ def main():
           f'margem alvo: {meta * 100:g}% (lucro {partes["lucro"] * 100:g}% + gordura {partes["gordura"] * 100:g}% '
           f'+ imposto {imposto * 100:g}%)')
 
-    dados = calcular(coleta, tab, meta, imposto)
+    teste = Path(coleta).name.startswith('teste')
+    faixas = Faixas(DIR / 'data' / ('teste.db' if teste else 'margem.db'))
+    dados = calcular(coleta, tab, meta, imposto, faixas)
+    if faixas.erro:
+        print(f'Sem a tarifa e o envio de outras faixas no ML ({faixas.erro}): '
+              'daí em diante o sugerido ficou do jeito antigo')
+    print(f'Sugerido pela faixa de preço: {faixas.usados} anúncios diferentes do jeito antigo'
+          + (f' | {faixas._c.contagem["requisicoes"]} requisições ao ML' if faixas._c else ''))
     cont = {'com custo': 0, 'sem custo': 0, 'só grátis': 0}
     sem_custo = []
     for d in dados:
@@ -196,14 +351,15 @@ def main():
             sem_custo.append(f'{d["codigo"]} {d["sku"]}: {d["como"]}')
 
     SAIDAS.mkdir(parents=True, exist_ok=True)
-    teste = Path(coleta).name.startswith('teste')
-    arq = SAIDAS / f'custo{"-teste" if teste else ""}-{datetime.now():%Y-%m-%d_%H%M}.xlsx'
+    sufixo = f'{"-teste" if teste else ""}-{datetime.now():%Y-%m-%d_%H%M}.xlsx'
+    arq, arq_simples = SAIDAS / f'custo{sufixo}', SAIDAS / f'custo_simples{sufixo}'
     planilha(dados, meta, imposto, arq)
+    planilha(dados, meta, imposto, arq_simples, faixas=False)
     resumo = {
         'gerado': datetime.now().isoformat(timespec='seconds'),
         'coleta': Path(coleta).name,
         'coleta_data': datetime.fromtimestamp(os.path.getmtime(coleta)).isoformat(timespec='seconds'),
-        'planilha': arq.name, 'meta': meta, 'partes': partes, 'imposto': imposto, 'tolerancia': TOLERANCIA,
+        'planilha': arq.name, 'planilha_simples': arq_simples.name, 'aviso_faixas': faixas.erro, 'meta': meta, 'partes': partes, 'imposto': imposto, 'tolerancia': TOLERANCIA,
         'desconto': DESCONTO, 'contagem': cont, 'linhas': dados,
     }
     arq.with_suffix('.json').write_text(json.dumps(resumo, ensure_ascii=False), encoding='utf-8')

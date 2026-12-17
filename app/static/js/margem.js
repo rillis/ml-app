@@ -89,9 +89,15 @@ function renderMargem() {
     sub.textContent = `Planilha de ${quando(margem.gerado)} · busca no ML de ${quando(margem.coleta_data)}`;
     $('#infoColeta').innerHTML = `Busca no ML de <strong class="text-gray-200">${quando(margem.coleta_data)}</strong> · ${margem.linhas.length.toLocaleString('pt-BR')} anúncios`
         + (margem.meta !== estado?.meta || (margem.imposto || 0) !== (estado?.partes.imposto || 0) ? ' · <span class="text-amber-300">margem alvo mudou: recalcule</span>' : '');
-    const baixar = $('#baixarMargem');
-    baixar.href = urlPlanilha('margem', margem.planilha);
-    baixar.classList.remove('hidden');
+    // cálculo de antes do sugerido por faixa: a caixa aparece desativada até o próximo Recalcular
+    const novo = !!margem.planilha_simples;
+    $('#sugestaoFaixa').disabled = !novo;
+    $('#rotuloFaixa').classList.remove('hidden');
+    $('#rotuloFaixa').classList.toggle('opacity-50', !novo);
+    $('#rotuloFaixa').title = novo ? $('#rotuloFaixa').dataset.titulo : 'Este cálculo é de antes do sugerido por faixa e mostra o jeito antigo: use Recalcular para ter os dois.';
+    if (margem.aviso_faixas) $('#infoColeta').innerHTML += ` · <span class="text-amber-300" title="${esc(margem.aviso_faixas)}">parte do sugerido ficou do jeito antigo (sem resposta do ML)</span>`;
+    linkPlanilha();
+    $('#baixarMargem').classList.remove('hidden');
 
     const conta = s => margem.linhas.filter(l => l.situacao === s).length;
     const tol = margem.tolerancia;
@@ -103,6 +109,22 @@ function renderMargem() {
         cartao('Sem custo', conta('sem'), 'SKU sem preço na tabela', conta('sem') ? 'border-red-500/60' : ''),
     ].join('');
     renderTabelaMargem();
+}
+
+// Sugerido por faixa de preço (padrão) ou do jeito antigo, conforme a caixa ao lado do ⬇️ Planilha
+const porFaixa = () => !margem?.planilha_simples || $('#sugestaoFaixa').checked;
+const sugeridoDe = l => porFaixa() ? l.preco_sugerido : l.preco_sugerido_simples;
+const diferencaDe = l => porFaixa() ? l.diferenca : l.diferenca_simples;
+
+function linkPlanilha() {
+    $('#baixarMargem').href = urlPlanilha('margem', porFaixa() ? margem.planilha : margem.planilha_simples);
+}
+
+function tituloSugerido(l) {
+    if (l.preco_sugerido == null || l.preco_sugerido_simples == null || Math.abs(l.preco_sugerido - l.preco_sugerido_simples) < 0.005) return '';
+    const faixa = `taxa ${pct(l.taxa_sug)} e envio ${brl(l.envio_sug)}` + (l.piso_sug ? `, no degrau de ${brl(l.piso_sug)}` : '');
+    return porFaixa() ? `Pela faixa do sugerido: ${faixa}. Jeito antigo: ${brl(l.preco_sugerido_simples)}`
+        : `Pela faixa de preço seria ${brl(l.preco_sugerido)} (${faixa})`;
 }
 
 function linhasFiltradas() {
@@ -117,8 +139,9 @@ function linhasFiltradas() {
         && marcadas.has(l.situacao)
         && (!status || (status === 'outros' ? !['active', 'paused'].includes(l.status) : l.status === status)));
     const { campo, dir } = ordem;
+    const valor = campo === 'diferenca' ? diferencaDe : l => l[campo];
     return lista.sort((a, b) => {
-        const x = a[campo], y = b[campo];
+        const x = valor(a), y = valor(b);
         if (x == null && y == null) return 0;
         if (x == null) return 1; // vazios sempre no fim
         if (y == null) return -1;
@@ -167,7 +190,7 @@ function renderTabelaMargem() {
             <td class="py-2 px-2 sm:px-3 text-right tabular-nums whitespace-nowrap hidden md:table-cell" title="Sem desconto: ${brl(l.custo)}">${brl(l.custo_desc)}</td>
             <td class="py-2 px-2 sm:px-3 text-right tabular-nums whitespace-nowrap hidden sm:table-cell ${l.lucro < 0 ? 'text-red-300' : ''}" title="Você recebe ${brl(l.recebe)} − custo ${brl(l.custo_desc)} = ${brl(l.lucro)}. Depois do imposto (${brl(l.imposto || 0)}): ${brl(l.lucro_liquido ?? l.lucro)}">${brl(l.lucro)}</td>
             <td class="py-2 px-2 sm:px-3 text-right">${margemCel}</td>
-            <td class="py-2 px-2 sm:px-3 text-right tabular-nums whitespace-nowrap">${l.preco_sugerido == null ? '—' : brl(l.preco_sugerido)}${diferenca(l.diferenca, l.preco)}</td>
+            <td class="py-2 px-2 sm:px-3 text-right tabular-nums whitespace-nowrap" title="${esc(tituloSugerido(l))}">${sugeridoDe(l) == null ? '—' : brl(sugeridoDe(l)) + (tituloSugerido(l) ? '<span class="text-sky-300" aria-hidden="true"> •</span>' : '')}${diferenca(diferencaDe(l), l.preco)}</td>
             <td class="py-2 pl-2 sm:pl-3 text-center tabular-nums whitespace-nowrap ${COR_DMETA[l.situacao] || 'text-gray-500'}" title="${l.dmeta == null ? '' : `Margem ${pct(l.margem, 2)} ${l.margem < margem.meta ? 'abaixo' : 'acima'} da meta ${pctMeta(margem.meta)}`}">${l.dmeta == null ? '—' : pp(l.dmeta)}</td>
         </tr>`;
     }).join('') : '<tr><td colspan="8" class="py-6 text-center text-gray-500">Nenhum anúncio com esses filtros.</td></tr>';
@@ -477,6 +500,7 @@ function ligarEventos() {
     });
 
     ['#buscaMargem', '#filtroMargem', '#statusMargem', '#tipoMargem', '#envioMargem'].forEach(s => $(s).addEventListener('input', () => { mostrarTodosMargem = false; renderTabelaMargem(); }));
+    $('#sugestaoFaixa').addEventListener('change', () => { linkPlanilha(); renderTabelaMargem(); });
     ligarFiltroMargem();
     $('#btnMaisMargem').addEventListener('click', () => { mostrarTodosMargem = true; renderTabelaMargem(); });
     $$('th[data-ordem]').forEach(th => th.addEventListener('click', () => {

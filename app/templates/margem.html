@@ -70,7 +70,13 @@
             <section class="bg-gray-800 border border-gray-700 rounded-xl p-4 sm:p-6 mb-6">
                 <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
                     <h2 class="text-lg font-semibold text-gray-200">Anúncios <span id="contagemMargem" class="text-sm font-normal text-gray-500"></span></h2>
-                    <a id="baixarMargem" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap text-sm hidden" href="#">⬇️ Planilha</a>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <!-- marcado: sugerido pela faixa de preço (tarifa e envio do preço sugerido); desmarcado: o jeito antigo -->
+                        <label id="rotuloFaixa" class="hidden flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none" data-titulo="Marcado: o sugerido usa a tarifa e o envio da faixa de preço do próprio sugerido (o ML muda os dois nos degraus de preço). Desmarcado: o jeito antigo, com a tarifa e o envio do preço atual. Vale para a tabela e para a planilha." title="Marcado: o sugerido usa a tarifa e o envio da faixa de preço do próprio sugerido (o ML muda os dois nos degraus de preço). Desmarcado: o jeito antigo, com a tarifa e o envio do preço atual. Vale para a tabela e para a planilha.">
+                            <input type="checkbox" id="sugestaoFaixa" checked class="w-4 h-4 accent-blue-500"> Sugerido por faixa
+                        </label>
+                        <a id="baixarMargem" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap text-sm hidden" href="#">⬇️ Planilha</a>
+                    </div>
                 </div>
                 <div class="flex flex-wrap gap-3 mb-4">
                     <input id="buscaMargem" type="search" placeholder="Buscar SKU, título ou código" class="bg-gray-900 border border-gray-700 rounded-lg p-2 text-base sm:text-sm text-gray-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 flex-1 min-w-[12rem]">

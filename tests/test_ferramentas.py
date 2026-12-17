@@ -35,6 +35,46 @@ def test_sugerido_crava_a_margem():
     assert abs((recebe - 24.24) / p - 0.1845) < 0.001
 
 
+def _consulta(tabela_faixas):
+    """consulta(k) que anota as faixas perguntadas."""
+    pedidas = []
+
+    def f(k):
+        pedidas.append(k)
+        return tabela_faixas[k]
+    return f, pedidas
+
+
+def test_sugerido_faixas_fica_no_degrau_quando_nenhuma_faixa_crava():
+    # abaixo de R$ 150: tarifa 17% e envio 19,05 (pede 153,18); a partir de R$ 150: 14% e 21,35 (pede 149,78)
+    k150 = custo.faixa(150)
+    consulta, pedidas = _consulta({k150 - 1: (0.17, 19.05)})
+    p, taxa, envio, piso = custo.sugerido_faixas(153.18, 0.14, 21.35, 79.75, 0.185, consulta)
+    assert (p, taxa, envio, piso) == (150, 0.14, 21.35, 150)
+    assert pedidas == [k150 - 1]
+
+
+def test_sugerido_faixas_desce_de_faixa_quando_da():
+    # R$ 79 a 99,99: envio 13,85 (sugerido 85,02); abaixo de R$ 79 o envio cai para 8,25
+    consulta, _ = _consulta({custo.faixa(78): (0.12, 8.25)})
+    p, taxa, envio, piso = custo.sugerido_faixas(85.02, 0.12, 13.85, 45.24, 0.185, consulta)
+    assert (p, envio, piso) == (76.96, 8.25, 0)
+    assert (p * (1 - taxa) - envio - 45.24) / p == pytest.approx(0.185, abs=0.0005)
+
+
+def test_sugerido_faixas_sobe_quando_a_conta_cai_em_outra_faixa():
+    # preço atual na faixa de R$ 100; a conta pede 127,86, onde o envio é 19,05
+    consulta, _ = _consulta({custo.faixa(120): (0.17, 19.05)})
+    p, _, envio, _ = custo.sugerido_faixas(113.71, 0.17, 16.85, 65.62, 0.185, consulta)
+    assert (p, envio) == (131.27, 19.05)
+
+
+def test_sugerido_faixas_longe_do_degrau_nao_pergunta():
+    consulta, pedidas = _consulta({})
+    assert custo.sugerido_faixas(187, 0.14, 21.35, 105, 0.185, consulta)[0] == custo.sugerido(0, 0.14, 0, 21.35, 105, 0.185, False)
+    assert pedidas == []
+
+
 def test_simular(cliente, tabela):
     r = cliente.post('/ferramentas/api/simular', json={'sku': '3xKA-250+KF-104', 'taxa': '16,5', 'frete': '0', 'adc': ''})
     assert r.status_code == 200

@@ -115,7 +115,7 @@ mysql < sql/migracoes/2026-12-12-ferias-prazo-por-anuncio.sql  # prazo guardado 
 
 ## Margem (`/margem/`)
 
-Tem duas etapas: a **busca** (`app/ferramentas/margem/coleta.py`) traz do ML o preço, a taxa, o custo de envio, o SKU, o título, o status, o tipo e o envio de cada anúncio. O **custo** (`app/ferramentas/margem/custo.py`) cruza a busca com as tabelas e gera a planilha de margem, sem chamar o ML.
+Tem duas etapas: a **busca** (`app/ferramentas/margem/coleta.py`) traz do ML o preço, a taxa, o custo de envio, o SKU, o título, o status, o tipo e o envio de cada anúncio. O **custo** (`app/ferramentas/margem/custo.py`) cruza a busca com as tabelas e gera a planilha de margem. Ele só chama o ML para o sugerido por faixa (abaixo).
 
 - **Atualizar margens:** busca todos os anúncios e gera a planilha. Se a busca parar, o botão vira **Continuar a atualização**.
 - **Só alguns:** busca de novo só os anúncios colados (`MLB123`, `MLB-123` ou `123`) e troca as linhas deles na última busca completa.
@@ -125,6 +125,7 @@ Tem duas etapas: a **busca** (`app/ferramentas/margem/coleta.py`) traz do ML o p
   [{"codigo": "MLB0000000001", "sku": "ABC-001", "campo": "frete", "api": 50.00, "painel": 20.00,
     "medida_ml": "30x20x10 cm, 2,00 kg", "conferido": "2026-01-01", "obs": "opcional"}]
   ```
+- **Sugerido por faixa** (caixa ao lado do ⬇️ Planilha, marcada por padrão): o ML muda o custo de envio nos degraus de R$ 19, 49, 79, 100, 120, 150 e 200, e a tarifa também pode mudar (ex.: menor a partir de R$ 150). Marcada, o sugerido é o menor preço que dá a margem alvo com a tarifa e o envio da faixa do próprio sugerido. Quando a conta cai em outra faixa ou até 12% acima de um degrau, o custo pergunta ao ML a tarifa e o envio da outra faixa e guarda no banco da busca, então o próximo Recalcular da mesma busca não pergunta de novo. Desmarcada, a tabela e a planilha mostram o jeito antigo, com a tarifa e o envio do preço atual. Na tabela, o ponto azul ao lado do sugerido marca os anúncios em que os dois jeitos dão preços diferentes.
 - **Recalcular:** gera a planilha de novo com a última busca, depois de trocar uma tabela ou a margem alvo.
 - **Margem alvo:** lucro + gordura + imposto, todos sobre o preço de venda.
 - **Avançado:** buscar só ativos ou pausados, testar com alguns anúncios, recalcular com uma busca mais antiga e baixar as planilhas geradas.
@@ -149,7 +150,7 @@ Se faltar o preço de alguma peça, o anúncio fica sem custo, e a tela mostra q
 
 ### Planilha de custo
 
-`data/ferramentas/margem/saidas/custo-AAAA-MM-DD_HHMM.xlsx`, uma linha por anúncio:
+`data/ferramentas/margem/saidas/custo-AAAA-MM-DD_HHMM.xlsx` (sugerido por faixa) e `custo_simples-AAAA-MM-DD_HHMM.xlsx` (jeito antigo), uma linha por anúncio:
 
 | Coluna | O que é |
 |---|---|
@@ -159,8 +160,9 @@ Se faltar o preço de alguma peça, o anúncio fica sem custo, e a tela mostra q
 | `lucro`, `margem` | preço − taxa − adc − frete − custo_desc, e lucro ÷ preço (vermelho abaixo da meta − 0,1 p.p., amarelo acima da meta + 0,1 p.p.) |
 | `imposto`, `lucro_liquido` | preço × `MARGEM_IMPOSTO`, e lucro − imposto |
 | `preco_sugerido`, `diferenca`, `diferenca_pct` | preço que dá a margem alvo e a diferença para o preço atual |
+| `taxa_sug`, `envio_sug`, `piso_sug` | só na planilha por faixa: tarifa e envio (adc + frete) da faixa do sugerido, e o degrau quando o sugerido parou nele (senão 0) |
 
-Da `custo_desc` em diante são fórmulas: ao corrigir um custo na planilha, o resto recalcula. O preço sugerido usa a taxa e o frete do preço atual. Se o preço novo mudar a faixa de tarifa ou de frete, a próxima busca mostra a margem real.
+Da `custo_desc` em diante são fórmulas: ao corrigir um custo na planilha, o resto recalcula. Na planilha por faixa, a faixa escolhida (`taxa_sug`, `envio_sug`, `piso_sug`) não muda com a fórmula: com um custo muito diferente, use Recalcular. Na planilha simples, o sugerido usa a taxa e o frete do preço atual.
 
 ### Linha de comando
 

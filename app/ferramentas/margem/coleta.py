@@ -87,6 +87,8 @@ def abrir_db(path):
         CREATE TABLE IF NOT EXISTS taxas_preco (
             category_id TEXT, listing_type_id TEXT, preco REAL, percentual REAL,
             PRIMARY KEY (category_id, listing_type_id, preco));
+        CREATE TABLE IF NOT EXISTS envio_preco (
+            id TEXT, preco REAL, gratis INTEGER, custo REAL, PRIMARY KEY (id, preco, gratis));
     ''')
     colunas = {r['name'] for r in db.execute('PRAGMA table_info(itens)')}
     for nova in ('titulo', 'status', 'logistica'):  # bancos criados antes dessas colunas
@@ -193,11 +195,14 @@ def preco_venda(c, iid, preco_anuncio):
         return preco_anuncio
 
 
-def custo_envio(c, seller, iid, frete_gratis):
-    """(adc, frete): o custo de envio vai em frete nos anúncios com frete grátis e em adc nos outros."""
+def custo_envio(c, seller, iid, frete_gratis, preco=None):
+    """(adc, frete): o custo de envio vai em frete nos anúncios com frete grátis e em adc nos outros.
+    preco: simula o anúncio com esse preço (o custo muda conforme a faixa de preço); sem ele, o preço atual."""
     # sem free_shipping o ML calcula como se o comprador pagasse (abaixo de R$ 79 com frete grátis sai mais barato)
-    fr = c.get(f'/users/{seller}/shipping_options/free',
-               {'item_id': iid, 'free_shipping': 'true' if frete_gratis else 'false'})
+    params = {'item_id': iid, 'free_shipping': 'true' if frete_gratis else 'false'}
+    if preco is not None:
+        params['item_price'] = round(preco, 2)
+    fr = c.get(f'/users/{seller}/shipping_options/free', params)
     custo = ((fr.get('coverage') or {}).get('all_country') or {}).get('list_cost')
     if custo is None:
         raise ml.MLError('sem list_cost', 'shipping_options', fr)
