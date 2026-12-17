@@ -72,13 +72,14 @@ def gravar_avisos(con, avisos):
 
 
 def tirar_foto(con):
-    """Nova foto do preço antigo com o estoque disponível de agora (substitui a anterior). con em autocommit."""
+    """Nova foto do preço antigo com o estoque disponível de agora (substitui a anterior). Estoque zerado não entra:
+    não tem unidade do preço antigo para acabar. con em autocommit."""
     momento = agora()
     con.begin()
     try:
         with con.cursor() as cur:
             cur.execute('DELETE FROM full_lote_antigo')
-            for e in db.consultar(con, 'SELECT inventory_id, disponivel, anuncios FROM full_anuncios'):
+            for e in db.consultar(con, 'SELECT inventory_id, disponivel, anuncios FROM full_anuncios WHERE disponivel > 0'):
                 anuncios = [{'id': a['id'], 'variacao': a.get('variacao'), 'sku': a.get('sku') or '', 'preco': a.get('preco')}
                             for a in json.loads(e['anuncios'] or '[]')]
                 cur.execute('INSERT INTO full_lote_antigo (inventory_id, foto_em, qtd, anuncios) VALUES (%s, %s, %s, %s)',
@@ -112,7 +113,7 @@ def conferir(con):
         for l in lotes:
             anuncios = json.loads(l['anuncios'] or '[]')
             vendido = vendidas(vendas, anuncios, l['foto_em'])
-            acabou = l['acabou_em'] or (momento if vendido >= l['qtd'] else None)
+            acabou = l['acabou_em'] or (momento if l['qtd'] > 0 and vendido >= l['qtd'] else None)
             mudou = l['preco_mudado_em'] or (momento if acabou and preco_subiu(anuncios, atuais) else None)
             cur.execute('UPDATE full_lote_antigo SET vendidas = %s, conferido_em = %s, acabou_em = %s, preco_mudado_em = %s '
                         'WHERE inventory_id = %s', [vendido, momento, acabou, mudou, l['inventory_id']])
@@ -140,8 +141,7 @@ def avisar(acabaram):
     for l in sorted(acabaram, key=lambda x: (x['anuncios'][0].get('sku') or '') if x['anuncios'] else ''):
         anuncios = ', '.join(a['id'] for a in l['anuncios']) or l['inventory_id']
         sku = next((a.get('sku') for a in l['anuncios'] if a.get('sku')), '') or '(sem SKU)'
-        origem = 'já estava zerado na foto' if l['qtd'] == 0 else f"vendeu as {l['qtd']} do preço antigo"
-        linhas.append(f'• **{sku}** · {anuncios} · {origem}')
+        linhas.append(f"• **{sku}** · {anuncios} · vendeu as {l['qtd']} do preço antigo")
     titulo = (f'🚚 Full: {len(acabaram)} anúncios precisam de preço novo' if len(acabaram) > 1
               else '🚚 Full: 1 anúncio precisa de preço novo')
     texto = '\n'.join(linhas)

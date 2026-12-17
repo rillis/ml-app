@@ -129,3 +129,23 @@ def test_conferir_marca_o_fim_e_avisa_uma_vez(monkeypatch):
     assert 'MLB2' not in enviados[0]['embeds'][0]['description']
     assert any("'lote_antigo'" in sql for sql, _ in escritos)
     assert any('SET avisado_em' in sql and args[1:] == ['A'] for sql, args in escritos)
+
+
+def test_lote_zerado_na_foto_nunca_acaba(monkeypatch):
+    lotes = [{'inventory_id': 'Z', 'foto_em': T0, 'qtd': 0, 'acabou_em': None, 'avisado_em': None, 'preco_mudado_em': None,
+              'anuncios': json.dumps([{'id': 'MLB9', 'variacao': None, 'sku': 'Q', 'preco': 10.0}])}]
+    monkeypatch.setattr(lote.db, 'consultar', lambda con, sql, args=None: lotes if 'full_lote_antigo' in sql else [])
+
+    class Con:
+        def cursor(s):
+            class C:
+                def __enter__(c):
+                    return c
+
+                def __exit__(c, *a):
+                    pass
+
+                def execute(c, sql, args=None):
+                    assert 'lote_antigo' not in sql or 'UPDATE' in sql
+            return C()
+    assert lote.conferir(Con()) == {'lotes': 1, 'acabaram': 0}
