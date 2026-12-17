@@ -22,6 +22,25 @@ function valorMudanca(campo, v) {
     return v == null || v === '' ? '—' : esc(String(v));
 }
 
+// Variação de preço: em R$ e em % sobre o preço de antes
+const deltaPreco = m => ({ rs: m.depois - m.antes, pct: m.antes ? (m.depois - m.antes) / m.antes * 100 : 0 });
+const sinal = n => (n > 0 ? '+' : n < 0 ? '−' : '');
+const pctTexto = n => `${sinal(n)}${Math.abs(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
+const rsTexto = n => `${sinal(n)}${brl(Math.abs(n))}`;
+const corDelta = n => (n > 0 ? 'text-emerald-300' : n < 0 ? 'text-red-300' : 'text-gray-400');
+
+function resumoPrecos(muds) {
+    const d = muds.filter(m => m.campo === 'preco').map(deltaPreco);
+    if (!d.length) return '';
+    const faixa = (lista, fmt) => {
+        const min = Math.min(...lista), max = Math.max(...lista);
+        return min === max ? `<span class="${corDelta(min)}">${fmt(min)}</span>`
+            : `de <span class="${corDelta(min)}">${fmt(min)}</span> a <span class="${corDelta(max)}">${fmt(max)}</span>`;
+    };
+    const sobem = d.filter(x => x.rs > 0).length, descem = d.filter(x => x.rs < 0).length;
+    return `Preço: variação ${faixa(d.map(x => x.pct), pctTexto)} · ${faixa(d.map(x => x.rs), rsTexto)} · ${sobem} sobe${sobem === 1 ? '' : 'm'}, ${descem} desce${descem === 1 ? '' : 'm'}`;
+}
+
 async function carregarMudanca() {
     try {
         mudanca = await api('mudanca');
@@ -64,6 +83,7 @@ function renderMudanca() {
     $('#infoPlanoMudanca').innerHTML = `Conta <strong class="text-gray-200">${esc(nomeConta(p))}</strong> · planilha de ${quando(p.download)} enviada ${quando(p.criado)} · `
         + (p.mudancas.length ? `<strong class="text-gray-200">${p.mudancas.length} mudança${p.mudancas.length > 1 ? 's' : ''}</strong> (${cont})` : 'nenhuma mudança')
         + (r ? ` · aplicado ${quando(r.aplicado)}: ${r.contagem.ok} gravadas, ${r.contagem.pulado} puladas, ${r.contagem.erro} com erro${r.contagem.conferir ? `, ${r.contagem.conferir} para conferir` : ''}` : '');
+    $('#deltaPrecoMudanca').innerHTML = resumoPrecos(p.mudancas);
     const aplicar = $('#btnMudancaAplicar');
     aplicar.classList.toggle('hidden', !!r || !p.mudancas.length);
     aplicar.textContent = `✅ Aplicar ${p.mudancas.length} mudança${p.mudancas.length > 1 ? 's' : ''}`;
@@ -82,7 +102,7 @@ function renderMudanca() {
             <td class="py-2 pr-3"><div class="font-semibold text-gray-100">${esc(m.sku || '')}</div><div class="text-xs">${alvo}</div></td>
             <td class="py-2 px-2 sm:px-3">${CAMPO_MUDANCA[m.campo]}</td>
             <td class="py-2 px-2 sm:px-3 text-right tabular-nums text-gray-400">${valorMudanca(m.campo, m.antes)}</td>
-            <td class="py-2 px-2 sm:px-3 text-right tabular-nums text-gray-100">${valorMudanca(m.campo, m.depois)}</td>
+            <td class="py-2 px-2 sm:px-3 text-right tabular-nums text-gray-100">${valorMudanca(m.campo, m.depois)}${m.campo === 'preco' ? (d => `<div class="text-xs ${corDelta(d.rs)}">${pctTexto(d.pct)} · ${rsTexto(d.rs)}</div>`)(deltaPreco(m)) : ''}</td>
             <td class="py-2 pl-2 sm:pl-3 text-right">${pilula(nome, cor)}${m.motivo ? `<div class="text-xs text-amber-300 mt-1">${esc(m.motivo)}</div>` : ''}</td>
         </tr>`;
     }).join('') : '<tr><td colspan="5" class="py-6 text-center text-gray-500">Nenhuma diferença nas colunas editáveis.</td></tr>';

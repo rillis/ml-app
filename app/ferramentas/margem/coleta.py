@@ -32,11 +32,11 @@ from pathlib import Path
 from tqdm import tqdm
 
 from app.ferramentas.comum import ml
-from app.ferramentas.comum.ml import LOTE, sku_de, titulo_de
+from app.ferramentas.comum.ml import LOTE, excluido, sku_de, titulo_de
 
 DIR = ml.BASE / 'margem'  # dados da margem: data/, logs/ e saidas/
 DADOS, LOGS, SAIDAS = DIR / 'data', DIR / 'logs', DIR / 'saidas'
-CAMPOS_ITEM = 'id,title,family_name,price,attributes,shipping,category_id,listing_type_id,status'
+CAMPOS_ITEM = 'id,title,family_name,price,attributes,shipping,category_id,listing_type_id,status,sub_status'
 TIPOS = {'gold_special': 'Clássico', 'gold_pro': 'Premium', 'free': 'Grátis'}
 SO_ARQUIVO = {'so_arquivo': True}  # extra= de linhas que vão só para o log (na tela fica a barra)
 
@@ -137,7 +137,7 @@ def etapa_lista(db, c, seller, status):
 
 
 def etapa_base(db, c):
-    """2. Dados do anúncio em lotes de 20 (preço, SKU, categoria, tipo, envio)."""
+    """2. Dados do anúncio em lotes de 20 (preço, SKU, categoria, tipo, envio). Os excluídos saem do banco."""
     pendentes = [r['id'] for r in db.execute('SELECT id FROM itens WHERE base_ok=0 ORDER BY ordem')]
     if not pendentes:
         return
@@ -146,7 +146,7 @@ def etapa_base(db, c):
     for n in range(0, len(pendentes), LOTE):
         lote = pendentes[n:n + LOTE]
         try:
-            resp = c.get('/items', {'ids': ','.join(lote), 'attributes': CAMPOS_ITEM})
+            resp = ml.multiget(c, lote, CAMPOS_ITEM)
         except ml.MLError as e:
             # um lote com erro não para a coleta: os 20 ficam para a próxima execução
             db.executemany('UPDATE itens SET erro=? WHERE id=?', [(f'dados: {e}'[:300], i) for i in lote])
@@ -159,6 +159,10 @@ def etapa_base(db, c):
             if x.get('code') != 200 or 'id' not in b:
                 iid = b.get('id') or (lote[resp.index(x)] if len(resp) == len(lote) else '?')
                 db.execute('UPDATE itens SET erro=? WHERE id=?', (f'items {x.get("code")}', iid))
+                continue
+            if excluido(b):  # excluído no ML: sai da margem
+                db.execute('DELETE FROM itens WHERE id=?', (b['id'],))
+                log.info(f'{b["id"]}: excluído no ML, fica fora da margem')
                 continue
             db.execute('''UPDATE itens SET sku=?, titulo=?, status=?, preco_anuncio=?, frete_gratis=?, category_id=?,
                           listing_type_id=?, logistica=?, base_ok=1, erro=NULL WHERE id=?''',

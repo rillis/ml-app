@@ -14,26 +14,30 @@ import sys
 from datetime import datetime
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill, Protection
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from tqdm import tqdm
 
 from app.ferramentas.comum import ml
 from app.ferias import contas
-from app.ferramentas.comum.ml import sku_de, titulo_de
+from app.ferramentas.comum.ml import excluido, sku_de, titulo_de
 from app.ferramentas.mudanca import (COLS_ANUNCIOS, COLS_PRODUTOS, DADOS, EDITAVEL_STATUS, OPCIONAIS, PRAZO_MAX, SAIDAS, STATUS, TIPOS,
-                     agora, colunas,
+                     agora, atributo, colunas,
                      gravar_json, ler_itens, prazo_de)
 
 CAMPOS = ('id,title,family_name,status,listing_type_id,user_product_id,price,available_quantity,shipping,attributes,'
-          'seller_custom_field,sale_terms,catalog_listing')
+          'seller_custom_field,sale_terms,catalog_listing,sub_status')
 log = logging.getLogger('mudanca')
+
+
+# na busca o anúncio em revisão tem outro nome de status (o anúncio em si continua under_review)
+STATUS_BUSCA = {'under_review': 'pending'}
 
 
 def listar(c, seller, status, **filtros):
     """IDs dos anúncios do status; a busca do ML já filtra tipo (listing_type_id) e Full (logistic_type)."""
-    base = {'search_type': 'scan', 'limit': 100, 'status': status, **filtros}
+    base = {'search_type': 'scan', 'limit': 100, 'status': STATUS_BUSCA.get(status, status), **filtros}
     ids, params = [], dict(base)
     while True:
         r = c.get(f'/users/{seller}/items/search', params)
@@ -72,23 +76,26 @@ def coletar(c, seller, status, tipos, envios, ids_teste):
 
     def full(b):
         return (b.get('shipping') or {}).get('logistic_type') == 'fulfillment'
-    itens = [b for b in itens if (not tipos or b.get('listing_type_id') in tipos)
+    itens = [b for b in itens if not excluido(b)  # excluído: o ML ainda lista como inativo
+             and (not tipos or b.get('listing_type_id') in tipos)
              and (not envios or ('full' if full(b) else 'normal') in envios)]
 
     anuncios, produtos = {}, {}
     for b in itens:
         up = b.get('user_product_id') or b['id']  # anúncio do modelo antigo vira o próprio "produto"
-        anuncios[b['id']] = {'codigo': b['id'], 'up': up, 'sku': sku_de(b), 'titulo': titulo_de(b),
+        marca, modelo = atributo(b, 'BRAND'), atributo(b, 'MODEL')  # já vêm nos atributos: sem requisição a mais
+        anuncios[b['id']] = {'codigo': b['id'], 'up': up, 'sku': sku_de(b), 'titulo': titulo_de(b), 'marca': marca, 'modelo': modelo,
                              'tipo': TIPOS.get(b.get('listing_type_id'), b.get('listing_type_id') or ''),
                              'full': full(b), 'status': b.get('status'), 'preco': b.get('price'),
                              'catalogo': bool(b.get('catalog_listing')), 'tem_up': bool(b.get('user_product_id'))}
-        p = produtos.setdefault(up, {'up': up, 'anuncios': [], 'titulo': titulo_de(b), 'full': False,
+        p = produtos.setdefault(up, {'up': up, 'anuncios': [], 'titulo': titulo_de(b), 'marca': marca, 'modelo': modelo, 'full': False,
                                      'estoque_full': 0, 'sku': sku_de(b), 'estoque_local': b.get('available_quantity'),
                                      'prazo': prazo_de(b), 'tem_up': bool(b.get('user_product_id'))})
         p['anuncios'].append(b['id'])
         p['full'] = p['full'] or full(b)
         if p['prazo'] is None:
             p['prazo'] = prazo_de(b)
+        p['marca'], p['modelo'] = p['marca'] or marca, p['modelo'] or modelo
 
     # produto com Full: o estoque do anúncio soma Full e local; o do produto separa os dois
     com_full = [p for p in produtos.values() if p['full'] and p['tem_up']]
@@ -118,7 +125,7 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo):
     wb = Workbook()
     cinza = PatternFill('solid', start_color='D9D9D9')
     verde = PatternFill('solid', start_color='C6EFCE')
-    trancada, livre = Protection(locked=True), Protection(locked=False)
+    fora = PatternFill('solid', start_color='EDEDED')  # célula de coluna editável que não vale nesta linha
 
     def aba(ws, cols, linhas, editavel_linha):
         ws.append([c[0] for c in cols])
@@ -127,18 +134,15 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo):
             cel.font = Font(bold=True)
             cel.fill = verde if ed else cinza
         for n, l in enumerate(linhas, start=2):
-            ws.append([l[k] for _, k, _, _ in cols])
+            ws.append([l.get(k) for _, k, _, _ in cols])
             for i, (_, k, ed, _) in enumerate(cols, 1):
-                ws.cell(row=n, column=i).protection = livre if ed and editavel_linha(l, k) else trancada
+                if ed and not editavel_linha(l, k):
+                    ws.cell(row=n, column=i).fill = fora
         for i, c in enumerate(cols, 1):
             ws.column_dimensions[get_column_letter(i)].width = c[3]
         ws.freeze_panes = 'B2'
         ws.auto_filter.ref = ws.dimensions
-        # protege só as colunas que não se editam; sem senha (Revisão > Desproteger, se precisar)
-        ws.protection.sheet = True
-        ws.protection.autoFilter = False
-        ws.protection.sort = False
-        ws.protection.formatColumns = False
+        # sem proteção: dá para criar colunas e linhas de cálculo; a comparação lê só as colunas pelo cabeçalho
 
     # Anúncios
     wa = wb.active
@@ -184,12 +188,13 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo):
         (f'Baixada em {datetime.now():%d/%m/%Y %H:%M}: {len(anuncios)} anúncios, {len(produtos)} produtos. '
          f'Filtros: {filtros}', False),
         ('', False),
-        ('Edite só as colunas de cabeçalho verde. As cinza são só para consulta e estão travadas.', False),
+        ('Só as colunas de cabeçalho verde são gravadas no ML. O resto (colunas cinza, células cinza-claro e '
+         'colunas ou linhas que você criar para cálculos) é ignorado na volta.', False),
         ('Aba Anúncios: Status (Ativo ou Pausado) e Preço valem só para aquele anúncio.', False),
         ('Aba Produtos: SKU, Estoque local e Prazo valem para todos os anúncios do produto (Clássico e Premium).', False),
         ('Prazo: dias de disponibilidade (máximo 60); deixe vazio ou 0 para tirar. Não vale para produto no Full.', False),
         ('Estoque local: o do seu depósito; o Full só muda enviando produto ao ML.', False),
-        ('Não mude o ID (MLB), o Produto nem a ordem das abas. Linhas apagadas são ignoradas.', False),
+        ('Não mude o ID (MLB), o Produto nem o nome dos cabeçalhos. Linhas apagadas ou sem ID são ignoradas.', False),
         ('Depois de editar, envie esta planilha na aba Mudança: ela mostra as diferenças antes de gravar.', False),
         (f'As mudanças desta planilha vão sempre para a conta {rotulo}, a do download.', False),
         ('', False),
@@ -204,7 +209,6 @@ def planilha(id_, anuncios, produtos, filtros, arq, escolhidas, conta, rotulo):
     wl['B1'] = id_  # o código também numa célula fixa, para a comparação achar
     wl['B2'] = conta  # o token da conta (a comparação usa a do retrato; este é só para consulta)
     wl.column_dimensions['B'].hidden = True
-    wl.protection.sheet = True
     wb.save(arq)
 
 

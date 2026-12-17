@@ -37,7 +37,7 @@ def _itens(c, ids):
     out = []
     ids = list(dict.fromkeys(ids))
     for n in range(0, len(ids), 20):
-        for x in c.get('/items', {'ids': ','.join(ids[n:n + 20]), 'attributes': CAMPOS}):
+        for x in ml.multiget(c, ids[n:n + 20], CAMPOS):
             if x.get('code') == 200 and x.get('body'):
                 out.append(x['body'])
     return out

@@ -59,7 +59,7 @@ def main():
                   bar_format='{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}]')
         for n in range(0, len(ids), LOTE):
             lote = ids[n:n + LOTE]
-            for x in c.get('/items', {'ids': ','.join(lote), 'attributes': CAMPOS}):
+            for x in ml.multiget(c, lote, CAMPOS):
                 if x.get('code') == 200 and x.get('body'):
                     itens.append(x['body'])
             pb.update(len(lote))
@@ -85,7 +85,7 @@ def main():
                                    {'user_product_id': b['user_product_id']}).get('results') or [])
         extra = sorted(extra - vistos)
         for n in range(0, len(extra), LOTE):
-            for x in c.get('/items', {'ids': ','.join(extra[n:n + LOTE]), 'attributes': CAMPOS}):
+            for x in ml.multiget(c, extra[n:n + LOTE], CAMPOS):
                 b = x.get('body') or {}
                 if x.get('code') == 200 and b.get('status') in PAR and b.get('listing_type_id') in OUTRO:
                     vivos.append(b)

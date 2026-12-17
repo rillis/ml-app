@@ -119,6 +119,7 @@ Tem duas etapas: a **busca** (`app/ferramentas/margem/coleta.py`) traz do ML o p
 
 - **Atualizar margens:** busca todos os anúncios e gera a planilha. Se a busca parar, o botão vira **Continuar a atualização**.
 - **Só alguns:** busca de novo só os anúncios colados (`MLB123`, `MLB-123` ou `123`) e troca as linhas deles na última busca completa.
+- **Anúncios excluídos:** o ML continua listando como inativos (`sub_status` `deleted`). A busca da Margem e a planilha da Mudança deixam esses anúncios de fora; na Margem, o Só alguns com o código também tira o anúncio da lista.
 - **Edição à mão (✏️):** corrige preço, tarifa, frete ou adc de um anúncio na última busca, sem chamar o ML. O antes e o depois ficam em `data/ferramentas/data/edicoes-manuais.json`. A próxima busca desfaz a edição.
 - **Frete divergente (ícone "i"):** em alguns anúncios o painel do ML calcula o frete com medidas próprias e a API traz outro valor. A lista é mantida à mão em `data/ferramentas/data/frete-divergente.json`:
   ```json
@@ -180,10 +181,12 @@ Baixa os anúncios numa planilha. Você edita e sobe de volta, a tela mostra as 
 
 - **Anotações:** campo livre no topo da página para anotar sobre os SKUs. Salva sozinho enquanto você digita, em `data/ferramentas/data/mudanca/anotacoes.json`.
 - **Conta:** escolha a conta do ML (os tokens do ml-tokens, como no Férias). A conta fica guardada no download, e a comparação e o Aplicar usam sempre ela, não a que estiver escolhida na tela. Antes de gravar, confere se o token ainda é do mesmo vendedor.
+- **Marca e Modelo:** colunas só de consulta nas duas abas, lidas dos atributos `BRAND` e `MODEL` que o download já traz (sem requisição a mais).
 - **Filtros e colunas:** status, tipo e envio escolhem os anúncios. As colunas se dividem entre alteráveis e só consulta. ID (MLB) e Produto sempre vão, e coluna desmarcada não vai para a planilha nem é comparada na volta.
 - **Aba Anúncios** (uma linha por anúncio): **Status** (Ativo ↔ Pausado) e **Preço** são editáveis.
 - **Aba Produtos** (uma linha por user product): **SKU**, **Estoque local** e **Prazo (dias)** são editáveis e valem para todos os anúncios do produto. O prazo vai até 60 dias, vazio ou 0 tira, e não vale para produto no Full.
-- **Comparar:** só entra o que mudou em relação ao download. Valor inválido vira erro da linha e não entra.
+- **Planilha livre:** as abas não são protegidas. Dá para criar colunas e linhas de cálculo: a comparação acha as colunas pelo cabeçalho e ignora as que não conhece, as linhas sem ID e o que você mudar em coluna que não se edita.
+- **Comparar:** só entra o que mudou em relação ao download. Valor inválido vira erro da linha e não entra. Mudança que não vale para aquela linha (prazo no Full, status em revisão, estoque de anúncio antigo) é ignorada com um aviso, e ID repetido em duas linhas não entra.
 - **Aplicar:** relê cada anúncio e pula o que mudou no ML depois do download. Grava preço, SKU e prazo num `PUT /items` por anúncio, o status num `PUT` à parte e o estoque local no depósito do produto (`/user-products/{id}/stock/type/seller_warehouse`, com o `x-version`). Depois relê e confere. O resultado fica em `data/ferramentas/data/mudanca/` e aparece na tela.
 
 ```bash

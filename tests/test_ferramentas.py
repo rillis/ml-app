@@ -184,10 +184,103 @@ def test_mudanca_plano_leva_a_conta_do_download(cliente):
     from openpyxl import load_workbook
     wb = load_workbook(arq)
     assert wb['Leia-me']['B2'].value == 'conta-b'
-    wb['Anúncios']['H2'] = 12  # preço
+    wa = wb['Anúncios']
+    wa.cell(row=2, column=next(c.column for c in wa[1] if c.value == 'Preço'), value=12)
     wb.save(arq)
     plano = comparar.comparar(arq)
     assert (plano['conta'], plano['conta_rotulo'], plano['user_id']) == ('conta-b', 'LOJA B', 123)
     assert [m['campo'] for m in plano['mudancas']] == ['preco']
     assert mudanca.conta_de({}) == ''  # sem conta no retrato (antigo): o token padrão, vazio nos testes
     arq.unlink()
+
+
+def test_mudanca_planilha_livre_ignora_o_que_nao_e_editavel(cliente):
+    from openpyxl import load_workbook
+    from app.ferramentas import mudanca
+    from app.ferramentas.mudanca import baixar, comparar
+    anuncio = {'up': '', 'sku': '', 'titulo': 'Teste', 'tipo': 'Premium', 'full': False, 'status': 'active', 'preco': 10.0,
+               'catalogo': False, 'tem_up': True}
+    anuncios = {'MLB0000000001': {**anuncio, 'codigo': 'MLB0000000001', 'up': 'MLBU1', 'sku': 'ABC-001'},
+                'MLB0000000002': {**anuncio, 'codigo': 'MLB0000000002', 'up': 'MLBU2', 'sku': 'ABC-002', 'full': True},
+                'MLB0000000003': {**anuncio, 'codigo': 'MLB0000000003', 'up': 'MLBU3', 'sku': 'ABC-003', 'status': 'under_review'},
+                'MLB0000000004': {**anuncio, 'codigo': 'MLB0000000004', 'up': 'MLBU4', 'sku': 'ABC-004', 'status': 'under_review'}}
+    produto = {'titulo': 'Teste', 'full': False, 'estoque_full': 0, 'estoque_local': 5, 'prazo': None, 'tem_up': True}
+    produtos = {'MLBU1': {**produto, 'up': 'MLBU1', 'anuncios': ['MLB0000000001'], 'sku': 'ABC-001'},
+                'MLBU2': {**produto, 'up': 'MLBU2', 'anuncios': ['MLB0000000002'], 'sku': 'ABC-002', 'full': True, 'estoque_full': 3},
+                'MLBU3': {**produto, 'up': 'MLBU3', 'anuncios': ['MLB0000000003'], 'sku': 'ABC-003'},
+                'MLBU4': {**produto, 'up': 'MLBU4', 'anuncios': ['MLB0000000004'], 'sku': 'ABC-004'}}
+    arq = mudanca.DADOS / 'teste-livre.xlsx'
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    baixar.planilha('2', anuncios, produtos, 'teste', arq, mudanca.OPCIONAIS, 'conta-b', 'LOJA B')
+    mudanca.gravar_json(mudanca.DADOS / 'retrato-2.json', {'id': '2', 'gerado': 'x', 'filtros': 'teste', 'planilha': arq.name,
+                                                          'conta': 'conta-b', 'anuncios': anuncios, 'produtos': produtos})
+    wb = load_workbook(arq)
+    wa, wp = wb['Anúncios'], wb['Produtos']
+    assert not wa.protection.sheet and not wp.protection.sheet and not wb['Leia-me'].protection.sheet
+    linha = {wa.cell(row=n, column=1).value: n for n in range(2, wa.max_row + 1)}
+    col = {c.value: c.column for c in wa[1]}
+    wa.cell(row=1, column=20, value='Margem')  # coluna nova
+    wa.cell(row=linha['MLB0000000001'], column=20, value=0.3)
+    wa.cell(row=linha['MLB0000000001'], column=col['Preço'], value=12)
+    wa.cell(row=linha['MLB0000000001'], column=col['Título'], value='Outro título')  # não editável
+    wa.cell(row=linha['MLB0000000003'], column=col['Status'], value='Ativo')  # em revisão: não muda por aqui
+    wa.cell(row=linha['MLB0000000004'], column=col['Preço'], value=15)  # em revisão sem mexer no status: preço entra
+    wa.cell(row=10, column=col['Preço'], value=99)  # linha de cálculo, sem ID
+    pcol = {c.value: c.column for c in wp[1]}
+    plinha = {wp.cell(row=n, column=1).value: n for n in range(2, wp.max_row + 1)}
+    wp.cell(row=plinha['MLBU2'], column=pcol['Prazo (dias)'], value=10)  # Full: sem prazo
+    wp.cell(row=plinha['MLBU2'], column=pcol['Estoque Full'], value=50)  # não editável
+    wp.cell(row=plinha['MLBU1'], column=pcol['Estoque local'], value=7)
+    for c in range(1, wp.max_column + 1):  # MLBU3 repetido: nenhuma das duas linhas entra
+        wp.cell(row=wp.max_row + 1 if c == 1 else wp.max_row, column=c, value=wp.cell(row=plinha['MLBU3'], column=c).value)
+    wp.cell(row=plinha['MLBU3'], column=pcol['Estoque local'], value=1)
+    wb.save(arq)
+    plano = comparar.comparar(arq)
+    assert sorted((m['id'], m['campo'], m['depois']) for m in plano['mudancas']) == [
+        ('MLB0000000001', 'preco', 12.0), ('MLB0000000004', 'preco', 15.0), ('MLBU1', 'estoque_local', 7)]
+    assert [(e['aba'], e['id']) for e in plano['erros']] == [('Produtos', 'MLBU3')]
+    assert len(plano['avisos']) == 2 and all('ignorei' in a for a in plano['avisos'])
+    arq.unlink()
+
+
+def test_mudanca_marca_e_modelo_dos_atributos():
+    from app.ferramentas.mudanca import atributo, colunas, COLS_ANUNCIOS, COLS_PRODUTOS
+    b = {'attributes': [{'id': 'BRAND', 'value_name': 'Marca X'}, {'id': 'MODEL', 'value_name': 'M-1'}]}
+    assert (atributo(b, 'BRAND'), atributo(b, 'MODEL'), atributo({}, 'BRAND')) == ('Marca X', 'M-1', '')
+    for cols, aba in ((COLS_ANUNCIOS, 'Anúncios'), (COLS_PRODUTOS, 'Produtos')):
+        assert {'marca', 'modelo'} <= {c[1] for c in colunas(cols, ['marca', 'modelo'], aba)}
+        assert not any(c[2] for c in cols if c[1] in ('marca', 'modelo'))  # só consulta
+
+
+def test_mudanca_busca_em_revisao_como_pending():
+    from app.ferramentas.mudanca import baixar
+
+    class C:
+        def __init__(self):
+            self.pedidos = []
+
+        def get(self, url, params):
+            self.pedidos.append(params)
+            if 'scroll_id' in params:
+                return {'results': []}
+            return {'results': ['MLB0000000001'], 'scroll_id': 'x'}
+
+    c = C()
+    assert baixar.listar(c, 1, 'under_review') == ['MLB0000000001']
+    assert c.pedidos[0]['status'] == 'pending'
+    baixar.listar(c, 1, 'paused')
+    assert c.pedidos[-1]['status'] == 'paused'
+
+
+def test_margem_tira_anuncio_excluido(tmp_path):
+    from app.ferramentas.margem import coleta
+
+    class Cliente:
+        def get(self, caminho, params=None, repetir_403=True):
+            return [{'code': 200, 'body': {'id': 'MLB0000000001', 'status': 'active', 'price': 10}},
+                    {'code': 200, 'body': {'id': 'MLB0000000002', 'status': 'inactive', 'sub_status': ['forbidden', 'deleted']}}]
+
+    db = coleta.abrir_db(tmp_path / 'm.db')
+    db.executemany('INSERT INTO itens (id, ordem) VALUES (?, ?)', [('MLB0000000001', 1), ('MLB0000000002', 2)])
+    coleta.etapa_base(db, Cliente())
+    assert [r['id'] for r in db.execute('SELECT id FROM itens')] == ['MLB0000000001']

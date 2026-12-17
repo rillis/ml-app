@@ -2,8 +2,10 @@
 
 Uso:  python -m app.ferramentas.mudanca.comparar caminho/da/planilha.xlsx
 
-O plano leva a conta do download (a gravação vai sempre para ela). Só entra no plano o que é diferente do retrato do download, nas colunas editáveis. Valor inválido vira erro
-da linha (não entra). O plano fica em data/mudanca/plano-<id>.json e também volta para o site.
+O plano leva a conta do download (a gravação vai sempre para ela). Só entra no plano o que é diferente do retrato
+do download, nas colunas editáveis. O resto é ignorado: colunas não editáveis, colunas criadas por você, linhas
+sem ID e o que não vale para aquela linha (vira aviso). Valor inválido numa coluna editável vira erro da linha
+(não entra). O plano fica em data/mudanca/plano-<id>.json e também volta para o site.
 """
 import argparse
 import json
@@ -42,10 +44,16 @@ def ler_aba(wb, nome, cols):
     if FIXAS[nome] not in pos:
         titulo = next(c[0] for c in cols if c[1] == FIXAS[nome])
         raise Falha(f'Aba "{nome}" sem a coluna "{titulo}": não mude os cabeçalhos')
+    vistas, lidas = {}, []
     for n, row in enumerate(linhas[1:], start=2):
-        if not any(v not in (None, '') for v in row):
+        l = {k: (row[i] if i < len(row) else None) for k, i in pos.items()}
+        ident = str(l[FIXAS[nome]] or '').strip().upper()
+        if not ident:  # linha sem ID: de cálculo ou apagada, não é comparada
             continue
-        yield n, {k: (row[i] if i < len(row) else None) for k, i in pos.items()}
+        vistas.setdefault(ident, []).append(n)
+        lidas.append((n, ident, l))
+    for n, ident, l in lidas:
+        yield n, ident, l, vistas[ident]
 
 
 def comparar(arq):
@@ -61,21 +69,29 @@ def comparar(arq):
     def erro(aba, n, ident, texto):
         erros.append({'aba': aba, 'linha': n, 'id': ident, 'erro': texto})
 
-    for n, l in ler_aba(wb, 'Anúncios', COLS_ANUNCIOS):
-        cod = str(l['codigo'] or '').strip().upper()
+    def repetida(aba, n, ident, linhas):
+        if len(linhas) < 2:
+            return False
+        if n == linhas[0]:  # um erro só por ID repetido
+            erro(aba, n, ident, f'Aparece nas linhas {", ".join(map(str, linhas))}: nenhuma delas entra')
+        return True
+
+    for n, cod, l, linhas in ler_aba(wb, 'Anúncios', COLS_ANUNCIOS):
         a = r['anuncios'].get(cod)
         if not a:
-            erro('Anúncios', n, cod, 'Anúncio que não estava no download')
+            avisos.append(f'Anúncios, linha {n}: {cod} não estava no download; ignorei')
+            continue
+        if repetida('Anúncios', n, cod, linhas):
             continue
         st = DE_STATUS.get(str(l['status'] or '').strip().lower()) if 'status' in l else a['status']
-        if st is None:
+        if a['status'] not in EDITAVEL_STATUS:  # em revisão, inativo...: só avisa se tentaram mudar
+            if st != a['status']:
+                avisos.append(f'{cod}: status {STATUS[a["status"]]} não muda por aqui; ignorei')
+        elif st is None or st not in EDITAVEL_STATUS:
             erro('Anúncios', n, cod, f'Status "{l["status"]}" inválido: use Ativo ou Pausado')
         elif st != a['status']:
-            if a['status'] not in EDITAVEL_STATUS or st not in EDITAVEL_STATUS:
-                erro('Anúncios', n, cod, f'Status {STATUS[a["status"]]} não pode ser trocado por você (só Ativo ↔ Pausado)')
-            else:
-                mudancas.append({'nivel': 'anuncio', 'id': cod, 'up': a['up'], 'sku': a['sku'], 'campo': 'status',
-                                 'antes': a['status'], 'depois': st})
+            mudancas.append({'nivel': 'anuncio', 'id': cod, 'up': a['up'], 'sku': a['sku'], 'campo': 'status',
+                             'antes': a['status'], 'depois': st})
         try:
             preco = numero(l['preco']) if 'preco' in l else a['preco']
         except ValueError:
@@ -88,15 +104,13 @@ def comparar(arq):
                 avisos.append(f'{cod}: preço {preco} arredondado para {round(preco, 2)}')
             mudancas.append({'nivel': 'anuncio', 'id': cod, 'up': a['up'], 'sku': a['sku'], 'campo': 'preco',
                              'antes': a['preco'], 'depois': round(preco, 2)})
-        for chave in ('up', 'tipo', 'titulo'):
-            if chave in l and str(l[chave] or '') != str(a[chave] or ''):
-                avisos.append(f'{cod}: a coluna {chave} mudou, mas não é editável; ignorei')
 
-    for n, l in ler_aba(wb, 'Produtos', COLS_PRODUTOS):
-        up = str(l['up'] or '').strip().upper()
+    for n, up, l, linhas in ler_aba(wb, 'Produtos', COLS_PRODUTOS):
         p = r['produtos'].get(up)
         if not p:
-            erro('Produtos', n, up, 'Produto que não estava no download')
+            avisos.append(f'Produtos, linha {n}: {up} não estava no download; ignorei')
+            continue
+        if repetida('Produtos', n, up, linhas):
             continue
         sku = str(l['sku'] if l['sku'] is not None else '').strip() if 'sku' in l else (p['sku'] or '')
         if sku != (p['sku'] or ''):
@@ -117,7 +131,7 @@ def comparar(arq):
             est = p['estoque_local']
         if est != p['estoque_local']:
             if not p['tem_up']:
-                erro('Produtos', n, up, 'Anúncio do modelo antigo: estoque não muda por aqui')
+                avisos.append(f'{up}: anúncio do modelo antigo, o estoque não muda por aqui; ignorei')
             else:
                 mudancas.append({'nivel': 'produto', 'id': up, 'up': up, 'sku': p['sku'], 'campo': 'estoque_local',
                                  'antes': p['estoque_local'], 'depois': est, 'anuncios': p['anuncios']})
@@ -131,12 +145,10 @@ def comparar(arq):
             pz = p['prazo']
         if pz != p['prazo']:
             if p['full']:
-                erro('Produtos', n, up, 'Produto no Full não aceita prazo de disponibilidade')
+                avisos.append(f'{up}: produto no Full não aceita prazo de disponibilidade; ignorei')
             else:
                 mudancas.append({'nivel': 'produto', 'id': up, 'up': up, 'sku': p['sku'], 'campo': 'prazo',
                                  'antes': p['prazo'], 'depois': pz, 'anuncios': p['anuncios']})
-        if 'estoque_full' in l and str(l['estoque_full'] if l['estoque_full'] is not None else '') != str(p['estoque_full']):
-            avisos.append(f'{up}: o Estoque Full não muda por aqui; ignorei')
 
     plano = {'id': id_, 'criado': agora(), 'download': r['gerado'], 'filtros': r['filtros'], 'planilha': r['planilha'],
              'conta': conta_de(r), 'conta_rotulo': r.get('conta_rotulo') or conta_de(r), 'user_id': r.get('user_id'),

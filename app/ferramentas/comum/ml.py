@@ -61,12 +61,38 @@ def travar_busca():
 LOTE = 20  # máximo de anúncios por chamada do /items?ids=
 
 
+def multiget(c, ids, campos):
+    """/items?ids= em um lote (até LOTE anúncios), no formato [{'code', 'body'}] do multiget.
+    O ML responde 403 "deprecated" nessa chamada de vez em quando (às vezes várias seguidas):
+    aí lê um por um no /items/{id}, que não tem esse problema. Um 404 vira {'code': 404}."""
+    try:
+        return c.get('/items', {'ids': ','.join(ids), 'attributes': campos}, repetir_403=False)
+    except MLError as e:
+        if e.status != 403:
+            raise
+    log.info(f'Lote de {len(ids)} anúncios recusado pelo ML (403): lendo um por um')
+    out = []
+    for i in ids:
+        try:
+            out.append({'code': 200, 'body': c.get(f'/items/{i}', {'attributes': campos})})
+        except MLError as e:
+            if e.status != 404:
+                raise
+            out.append({'code': 404, 'body': {'id': i}})
+    return out
+
+
 def sku_de(body):
     """SKU do anúncio: atributo SELLER_SKU ou, nos anúncios antigos, o seller_custom_field."""
     for a in body.get('attributes') or []:
         if a.get('id') == 'SELLER_SKU' and a.get('value_name'):
             return a['value_name']
     return body.get('seller_custom_field') or ''
+
+
+def excluido(body):
+    """Anúncio excluído pelo vendedor: o ML ainda devolve na busca e no /items, como inativo com sub_status deleted."""
+    return 'deleted' in (body.get('sub_status') or [])
 
 
 def titulo_de(body):

@@ -23,14 +23,16 @@ PRAZO_MAX = 60                                # dias, limite do ML
 
 # colunas: (título, chave, editável, largura). ID (MLB) e Produto sempre vão: ligam a planilha de volta.
 COLS_ANUNCIOS = [('ID (MLB)', 'codigo', False, 16), ('Produto', 'up', False, 17), ('SKU (do produto)', 'sku_ref', False, 24),
-                 ('Título', 'titulo', False, 50), ('Tipo', 'tipo', False, 10), ('Full', 'full', False, 6),
+                 ('Título', 'titulo', False, 50), ('Marca', 'marca', False, 16),
+                 ('Modelo', 'modelo', False, 18), ('Tipo', 'tipo', False, 10), ('Full', 'full', False, 6),
                  ('Status', 'status', True, 12), ('Preço', 'preco', True, 11)]
 COLS_PRODUTOS = [('Produto', 'up', False, 17), ('Anúncios', 'anuncios', False, 32), ('Título', 'titulo', False, 50),
+                 ('Marca', 'marca', False, 16), ('Modelo', 'modelo', False, 18),
                  ('Full', 'full', False, 6), ('Estoque Full', 'estoque_full', False, 12), ('SKU', 'sku', True, 24),
                  ('Estoque local', 'estoque_local', True, 13), ('Prazo (dias)', 'prazo', True, 12)]
 FIXAS = {'Anúncios': 'codigo', 'Produtos': 'up'}
 # o que dá para escolher no download (a chave vale nas duas abas quando existe nas duas)
-OPCIONAIS = ['up', 'sku_ref', 'titulo', 'tipo', 'full', 'anuncios', 'estoque_full', 'status', 'preco', 'sku',
+OPCIONAIS = ['up', 'sku_ref', 'titulo', 'marca', 'modelo', 'tipo', 'full', 'anuncios', 'estoque_full', 'status', 'preco', 'sku',
              'estoque_local', 'prazo']
 
 
@@ -74,6 +76,11 @@ def conferir_conta(conta, user_id):
     if user_id and atual and str(atual) != str(user_id):
         raise SystemExit(f'O token {conta} agora é de outro vendedor ({atual}, a planilha é de {user_id}): nada foi gravado')
     return atual
+
+
+def atributo(b, id_):
+    """Valor do atributo do anúncio (ex.: BRAND, MODEL) ou vazio."""
+    return next((a.get('value_name') or '' for a in b.get('attributes') or [] if a.get('id') == id_), '')
 
 
 def prazo_de(b):

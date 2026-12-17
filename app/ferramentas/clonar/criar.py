@@ -142,7 +142,7 @@ class Clone:
         mesmo_sku = c.get(f'/users/{seller}/items/search', {'seller_sku': sku}).get('results') or [] if sku else []
         outros = sorted(set(irmaos + mesmo_sku) - {item})
         for n in range(0, len(outros), 20):
-            for x in c.get('/items', {'ids': ','.join(outros[n:n + 20]), 'attributes': 'id,status,listing_type_id'}):
+            for x in ml.multiget(c, outros[n:n + 20], 'id,status,listing_type_id'):
                 o = x.get('body') or {}
                 if o.get('listing_type_id') == novo_tipo and o.get('status') in PAR:
                     onde = 'O produto' if o['id'] in irmaos else f'O SKU {sku}'
