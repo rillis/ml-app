@@ -1,4 +1,5 @@
-"""Blocos da Dash que consultam o Mercado Livre: perguntas sem resposta, reclamações abertas e o resumo das Etiquetas.
+"""Blocos da Dash que consultam o Mercado Livre: perguntas sem resposta, reclamações abertas, o resumo das Etiquetas
+e as férias da conta padrão (com as vendas esperando o prazo de disponibilidade).
 
 O resultado fica em cache (data/dash-ml.json) por 100 s, para várias abas abertas não multiplicarem as chamadas.
 Cada bloco falha sozinho: um erro nas reclamações não apaga as perguntas da tela.
@@ -7,7 +8,7 @@ import fcntl
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app import config
@@ -16,6 +17,7 @@ from app.ml import MLClient
 FUSO = ZoneInfo('America/Sao_Paulo')
 CACHE = config.DADOS / 'dash-ml.json'
 CACHE_SEGUNDOS = 100  # a tela pede a cada 2 min
+PRAZO_SEGUNDOS = 900  # contagem das vendas com prazo: varre os pedidos desde o início das férias, então vai mais devagar
 log = logging.getLogger('dash')
 
 DEVOLUCAO = {
@@ -172,6 +174,48 @@ def etiquetas():
     return {'nf': nf, 'prontas': prontas, 'sem_fiscal': sem_fiscal, 'lista': lista}
 
 
+def ferias(ml, memoria):
+    """Férias ativas da conta padrão e as vendas pagas que ainda esperam o prazo de disponibilidade
+    (manufacturing_ending_date no futuro). Sem férias ativas não chama o ML."""
+    from app import db, ml as app_ml
+    from app.ferias import contas, rodada
+    conta = app_ml.token_padrao()
+    with db.conectar('ml_vendas') as con:
+        f = rodada.atual(con, conta)
+    if not f or f['status'] not in ('ativa', 'encerrando'):
+        memoria.clear()
+        return {'ativa': False}
+    dias = int(f['dias'])
+    saida = {'ativa': True, 'encerrando': f['status'] == 'encerrando', 'conta': contas.rotulo(conta),
+             'inicio': f['inicio'].isoformat(), 'fim': (f['inicio'] + timedelta(days=dias - 1)).isoformat(),
+             'volta': (f['inicio'] + timedelta(days=dias)).isoformat(), 'prazo_hoje': rodada.alvo(f, rodada.hoje())}
+    if memoria.get('ferias_id') != f['id'] or (memoria.get('quando') or 0) < time.time() - PRAZO_SEGUNDOS:
+        memoria.clear()
+        memoria.update({'ferias_id': f['id'], 'quando': int(time.time()), **_aguardando(ml, f['inicio'])})
+    saida.update({k: memoria[k] for k in ('aguardando', 'proxima', 'ultima')}, contado=memoria['quando'])
+    return saida
+
+
+def _aguardando(ml, inicio):
+    """Vendas (pacote conta uma vez) pagas desde a véspera do início com o prazo de disponibilidade ainda correndo."""
+    desde = datetime.combine(inicio - timedelta(days=1), datetime.min.time(), FUSO)
+    agora = datetime.now(timezone.utc)
+    vendas, offset = {}, 0
+    while True:
+        r = ml.get('/orders/search', {'seller': ml.uid, 'order.status': 'paid', 'sort': 'date_desc', 'limit': 50,
+                                      'offset': offset, 'order.date_closed.from': desde.isoformat(timespec='milliseconds')})
+        for o in r.get('results') or []:
+            fim = o.get('manufacturing_ending_date')
+            if fim and datetime.fromisoformat(fim) > agora:
+                venda = str(o.get('pack_id') or o['id'])
+                vendas[venda] = min(vendas.get(venda, fim), fim)
+        offset += 50
+        if offset >= min(int((r.get('paging') or {}).get('total') or 0), 10000):
+            break
+    datas = sorted(vendas.values())
+    return {'aguardando': len(vendas), 'proxima': datas[0] if datas else None, 'ultima': datas[-1] if datas else None}
+
+
 class _Cache:
     """Arquivo do cache com trava: duas abas ao mesmo tempo, a segunda espera e usa o resultado da primeira."""
 
@@ -203,12 +247,14 @@ def dados(forcar=False):
         if not forcar and (c.get('quando') or 0) > time.time() - CACHE_SEGUNDOS and 'dados' in c:
             return {**c['dados'], 'cache': True}
         itens, motivos, pedidos = c.get('itens') or {}, c.get('motivos_v2') or {}, c.get('pedidos') or {}
+        prazos = c.get('prazos') or {}
         anterior = c.get('dados') or {}
         saida = {'quando': datetime.now(FUSO).isoformat(timespec='seconds')}
         ml = _cliente()
         for bloco, buscar in (('perguntas', lambda: perguntas(ml, itens)),
                               ('reclamacoes', lambda: reclamacoes(ml, motivos, pedidos)),
-                              ('etiquetas', etiquetas)):
+                              ('etiquetas', etiquetas),
+                              ('ferias', lambda: ferias(ml, prazos))):
             try:
                 saida[bloco] = buscar()
             except Exception as e:
@@ -220,7 +266,8 @@ def dados(forcar=False):
         # Memórias limitadas: anúncios e pedidos mais recentes bastam
         itens = dict(list(itens.items())[-200:])
         pedidos = dict(list(pedidos.items())[-100:])
-        cache.gravar({'quando': int(time.time()), 'dados': saida, 'itens': itens, 'motivos_v2': motivos, 'pedidos': pedidos})
+        cache.gravar({'quando': int(time.time()), 'dados': saida, 'itens': itens, 'motivos_v2': motivos, 'pedidos': pedidos,
+                     'prazos': prazos})
         return saida
 
 

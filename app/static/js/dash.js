@@ -1,6 +1,6 @@
 'use strict';
 // Dash: painel ao vivo. Banco (eventos, vendas do dia, boletos, sistema) a cada 30 s;
-// ML (perguntas, reclamações, etiquetas) a cada 2 min ou na hora quando o webhook traz algo novo.
+// ML (perguntas, reclamações, etiquetas, férias) a cada 2 min ou na hora quando o webhook traz algo novo.
 // Texto de comprador só entra por textContent (função el); innerHTML só no HTML já escapado pelo servidor (fila e logs).
 
 const INTERVALO_BANCO = 30000;
@@ -550,6 +550,31 @@ async function carregarBanco() {
     }
 }
 
+function desenharFerias() {
+    const f = ml && ml.ferias;
+    const aviso = $('#avisoFerias');
+    if (!f || !f.ativa) {
+        aviso.classList.add('hidden');
+        aviso.classList.remove('flex');
+        return;
+    }
+    const n = f.aguardando ?? 0;
+    const liberam = !n || !f.proxima ? null
+        : dataCurta(f.proxima) === dataCurta(f.ultima) ? `liberam em ${dataCurta(f.proxima)}`
+        : `liberam de ${dataCurta(f.proxima)} a ${dataCurta(f.ultima)}`;
+    aviso.replaceChildren(
+        el('span', { class: 'font-semibold' }, `🏖️ ${f.encerrando ? 'Férias encerrando' : 'Férias ativas'} · ${f.conta}`),
+        el('span', {}, `${dataCurta(f.inicio)} a ${dataCurta(f.fim)}, volta ${dataCurta(f.volta)}`),
+        f.prazo_hoje ? el('span', { class: 'text-amber-300/80' }, `prazo hoje: ${f.prazo_hoje} dia${f.prazo_hoje > 1 ? 's' : ''}`) : null,
+        el('span', { class: 'font-semibold' }, `${n} venda${n === 1 ? '' : 's'} aguardando o prazo de disponibilidade`),
+        liberam ? el('span', { class: 'text-amber-300/80' }, liberam) : null,
+        f.contado ? el('span', { class: 'ml-auto text-xs text-amber-300/60' }, 'contado ' + ha(new Date(f.contado * 1000).toISOString())) : null,
+    );
+    aviso.title = f.erro ? `Não consegui atualizar: ${f.erro}` : 'Abrir a aba Férias';
+    aviso.classList.remove('hidden');
+    aviso.classList.add('flex');
+}
+
 async function carregarMl(forcar = false) {
     if (carregandoMl) return;
     carregandoMl = true;
@@ -559,6 +584,7 @@ async function carregarMl(forcar = false) {
         erroMl = null;
         desenharKpis();
         desenharPrecisa();
+        desenharFerias();
     } catch (e) {
         console.error(e);
         erroMl = e.message;

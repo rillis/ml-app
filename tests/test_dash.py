@@ -123,3 +123,47 @@ def test_api_valida(cliente):
 def test_pagina(cliente):
     html = cliente.get('/dash/').get_data(as_text=True)
     assert 'lg:h-screen' in html and '/assets/js/dash.js' in html and 'href="/dash/" aria-current="page"' in html
+
+
+def test_ferias_conta_vendas_aguardando_prazo(monkeypatch):
+    from contextlib import contextmanager
+    from datetime import timedelta
+    from app import db, ml as app_ml
+    from app.ferias import contas, rodada
+
+    @contextmanager
+    def conectar(banco):
+        yield None
+    hoje = rodada.hoje()
+    monkeypatch.setattr(db, 'conectar', conectar)
+    monkeypatch.setattr(app_ml, 'token_padrao', lambda: 'conta-a')
+    monkeypatch.setattr(contas, 'rotulo', lambda c: 'LOJA')
+    f = {'id': 7, 'status': 'ativa', 'inicio': hoje - timedelta(days=2), 'dias': 10, 'conta': 'conta-a'}
+    monkeypatch.setattr(rodada, 'atual', lambda con, conta: f)
+    futuro = (hoje + timedelta(days=9)).isoformat() + 'T10:00:00.000-03:00'
+    depois = (hoje + timedelta(days=10)).isoformat() + 'T10:00:00.000-03:00'
+
+    class ML:
+        uid = 1
+        chamadas = 0
+
+        def get(self, caminho, params=None):
+            ML.chamadas += 1
+            assert caminho == '/orders/search'
+            return {'paging': {'total': 4}, 'results': [
+                {'id': 1, 'manufacturing_ending_date': futuro},
+                {'id': 2, 'pack_id': 9, 'manufacturing_ending_date': depois},
+                {'id': 3, 'pack_id': 9, 'manufacturing_ending_date': depois},  # mesmo pacote: uma venda
+                {'id': 4, 'manufacturing_ending_date': '2020-01-01T10:00:00.000-03:00'},  # prazo já passou
+                {'id': 5},  # sem prazo (Full)
+            ]}
+    mem = {}
+    r = ml.ferias(ML(), mem)
+    assert r['ativa'] and r['conta'] == 'LOJA' and r['aguardando'] == 2 and r['prazo_hoje'] == 8
+    assert r['proxima'] == futuro and r['ultima'] == depois
+    assert r['fim'] == (hoje + timedelta(days=7)).isoformat() and r['volta'] == (hoje + timedelta(days=8)).isoformat()
+    ml.ferias(ML(), mem)
+    assert ML.chamadas == 1  # a contagem fica guardada por um tempo
+
+    monkeypatch.setattr(rodada, 'atual', lambda con, conta: {**f, 'status': 'agendada'})
+    assert ml.ferias(ML(), mem) == {'ativa': False} and mem == {}
