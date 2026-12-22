@@ -284,3 +284,36 @@ def test_margem_tira_anuncio_excluido(tmp_path):
     db.executemany('INSERT INTO itens (id, ordem) VALUES (?, ?)', [('MLB0000000001', 1), ('MLB0000000002', 2)])
     coleta.etapa_base(db, Cliente())
     assert [r['id'] for r in db.execute('SELECT id FROM itens')] == ['MLB0000000001']
+
+
+def test_mudanca_historico(cliente):
+    from app.ferramentas import mudanca
+    from app.ferramentas.mudanca import historico
+    for arq in mudanca.DADOS.glob('resultado-*.json'):
+        arq.unlink()
+    mudanca.SAIDAS.mkdir(parents=True, exist_ok=True)
+    (mudanca.SAIDAS / 'mudanca-2026-01-02_1000.xlsx').write_bytes(b'antes')
+    (mudanca.DADOS / 'recebida-2026-01-02_101500.xlsx').write_bytes(b'depois')
+    (mudanca.DADOS / 'recebida-2026-01-02_103000.xlsx').write_bytes(b'outra')
+    mud = {'nivel': 'anuncio', 'id': 'MLB0000000001', 'sku': 'ABC-001', 'campo': 'preco', 'antes': 10, 'depois': 12,
+           'resultado': 'ok', 'motivo': ''}
+    # rodada antiga: o resultado não guarda as planilhas (vêm do plano e do horário do envio)
+    mudanca.gravar_json(mudanca.DADOS / 'plano-20260102100000.json',
+                        {'id': '20260102100000', 'criado': '2026-01-02T10:15:01', 'planilha': 'mudanca-2026-01-02_1000.xlsx'})
+    res = {'id': '20260102100000', 'aplicado': '2026-01-02T10:20:00', 'contagem': {'ok': 1}, 'mudancas': [mud]}
+    mudanca.gravar_json(mudanca.DADOS / 'resultado-20260102100000.json', res)
+    r, = cliente.get('/ferramentas/api/mudanca/historico').get_json()['rodadas']
+    assert (r['antes'], r['depois']) == ('mudanca-2026-01-02_1000.xlsx', 'recebida-2026-01-02_101500.xlsx')
+    arq = cliente.get(f'/ferramentas/arquivos/mudanca/depois/{r["chave"]}')
+    assert arq.data == b'depois' and 'mudanca-2026-01-02_1000-editada.xlsx' in arq.headers['Content-Disposition']
+    assert cliente.get(f'/ferramentas/api/mudanca/historico/{r["chave"]}').get_json()['mudancas'] == [mud]
+
+    # a mesma planilha aplicada de novo não apaga a rodada anterior
+    historico.guardar_anterior('20260102100000')
+    mudanca.gravar_json(mudanca.DADOS / 'resultado-20260102100000.json',
+                        {**res, 'aplicado': '2026-01-02T10:40:00', 'planilha': 'mudanca-2026-01-02_1000.xlsx',
+                         'recebida': 'recebida-2026-01-02_103000.xlsx'})
+    rodadas = cliente.get('/ferramentas/api/mudanca/historico').get_json()['rodadas']
+    assert [(x['aplicado'][11:16], x['depois'][20:26]) for x in rodadas] == [('10:40', '103000'), ('10:20', '101500')]
+    assert cliente.get('/ferramentas/api/mudanca/historico/ultimo').status_code == 404
+    assert cliente.get('/ferramentas/arquivos/mudanca/depois/123').status_code == 404

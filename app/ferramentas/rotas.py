@@ -1,4 +1,5 @@
 """Margem, Simulador, Clonar e Mudança: páginas e API (em /margem/, /clonar/, /mudanca/ e /ferramentas/)."""
+import csv
 import glob
 import json
 import logging
@@ -13,12 +14,12 @@ from pathlib import Path
 from flask import Blueprint, abort, jsonify, render_template, request, send_from_directory
 
 from app.ferramentas import clonar, jobs, mudanca
-from app.ferramentas.mudanca import comparar as mudanca_comparar
+from app.ferramentas.mudanca import comparar as mudanca_comparar, historico as mudanca_historico
 from app.ferramentas.clonar import gtin as clonar_gtin
 from app.ferramentas.comum import ml
 from app.ferramentas.comum.env import PARTES_META, gravar_env, ler_env, margem_meta, partes_meta
 from app.ferramentas.comum.tabela import APELIDOS, PASTA as TABELAS, PRECOS, Tabela, carregar_apelidos, carregar_precos
-from app.ferramentas.margem import custo as margem_custo
+from app.ferramentas.margem import custo as margem_custo, importar as margem_importar
 from app.ferias import contas as ml_contas
 
 log = logging.getLogger('web')
@@ -231,6 +232,10 @@ def criar_blueprint():
                 return _erro('Preço precisa ser maior que zero')
             if len(opcoes) == 1:
                 return _erro('Nada para mudar')
+        elif tipo == 'importar':
+            if not re.fullmatch(r'[0-9a-f]{16}', str(c.get('id') or '')):
+                return _erro('Envie o CSV de novo')
+            opcoes = {'id': c['id']}
         elif tipo == 'mudanca_baixar':
             status = [x for x in (c.get('status') or []) if x in mudanca.STATUS]
             tipos = [x for x in (c.get('tipos') or []) if x in mudanca.TIPOS]
@@ -281,7 +286,7 @@ def criar_blueprint():
             opcoes = {'item': item}
         else:
             return _erro('Tarefa desconhecida')
-        if tipo not in ('recalcular', 'editar') and not _token()['ok']:
+        if tipo not in ('recalcular', 'editar', 'importar') and not _token()['ok']:
             return _erro('Token do ML indisponível (veja o cartão Sistema da Dash).', 409)
         try:
             return jsonify({'job': jobs.iniciar(tipo, opcoes)}), 202
@@ -333,6 +338,27 @@ def criar_blueprint():
         return jsonify({'download': mudanca.ler_json(d / 'ultimo-download.json'), 'plano': plano, 'resultado': resultado,
                         'contas': lista, 'conta_padrao': ml.token_padrao(), 'aviso_contas': aviso})
 
+    @app.get('/ferramentas/api/mudanca/historico')
+    def api_mudanca_historico():
+        """Rodadas já aplicadas, com as planilhas de antes e de depois."""
+        return jsonify({'rodadas': mudanca_historico.listar()})
+
+    @app.get('/ferramentas/api/mudanca/historico/<chave>')
+    def api_mudanca_historico_rodada(chave):
+        muds = mudanca_historico.mudancas(chave)
+        if muds is None:
+            return _erro('Rodada não encontrada', 404)
+        return jsonify({'mudancas': muds})
+
+    @app.get('/ferramentas/arquivos/mudanca/depois/<chave>')
+    def arquivo_mudanca_depois(chave):
+        """Planilha editada que foi enviada na rodada, com o nome da original + -editada."""
+        r = next((r for r in mudanca_historico.listar() if r['chave'] == chave), None)
+        if not r or not r['depois']:
+            abort(404)
+        nome = f'{Path(r["antes"] or r["depois"]).stem}-editada.xlsx'
+        return send_from_directory(mudanca.DADOS, r['depois'], as_attachment=True, download_name=nome)
+
     @app.get('/ferramentas/api/mudanca/anotacoes')
     def api_mudanca_anotacoes():
         """Anotações livres sobre os SKUs (o campo fixo da tela)."""
@@ -365,6 +391,21 @@ def criar_blueprint():
         except Exception as e:  # planilha corrompida ou fora do formato
             return _erro(f'Não consegui ler a planilha: {e}')
         return jsonify({'plano': plano})
+
+    # ------------------------------------------------------------ importar o CSV da extensão
+
+    @app.post('/ferramentas/api/margem/importar')
+    def api_margem_importar():
+        """Recebe o CSV da extensão e devolve as diferenças para a última busca (não grava nem chama o ML)."""
+        f = request.files.get('arquivo')
+        if not f or not f.filename.lower().endswith('.csv'):
+            return _erro('Envie o .csv gerado pela extensão')
+        try:
+            return jsonify(margem_importar.previa(f.read()))
+        except margem_importar.Falha as e:
+            return _erro(str(e))
+        except (csv.Error, sqlite3.Error) as e:
+            return _erro(f'Não consegui ler o CSV: {e}')
 
     # ------------------------------------------------------------ frete divergente
 

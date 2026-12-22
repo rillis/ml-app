@@ -50,6 +50,7 @@ async function carregarMudanca() {
     }
     renderContas();
     renderMudanca();
+    await carregarHistorico();
 }
 
 // Conta do download, do plano ou do resultado (os antigos, sem conta, eram da conta padrão)
@@ -152,6 +153,143 @@ async function aplicarMudanca() {
     if (ok) iniciarJob({ tipo: 'mudanca_aplicar', plano: p.id });
 }
 
+// ===================================================================== histórico
+
+// Coluna da tabela -> resultados que entram nela
+const GRUPO_HISTORICO = {
+    gravadas: { nome: 'gravada', resultados: ['ok'], cor: 'text-emerald-300' },
+    puladas: { nome: 'pulada', resultados: ['pulado', 'conferir', 'enviado', 'pendente'], cor: 'text-amber-300' },
+    erro: { nome: 'com erro', resultados: ['erro'], cor: 'text-red-300' },
+};
+const detalhe = { rodadas: new Map(), alvo: null, fixo: false, abrir: null, fechar: null };  // mudanças já buscadas e o número aberto (fixo = clicado)
+
+async function carregarHistorico() {
+    const corpo = $('#tabelaHistorico');
+    const aviso = texto => { corpo.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-gray-500">${esc(texto)}</td></tr>`; };
+    fecharDetalhe();
+    detalhe.rodadas.clear();
+    let rodadas;
+    try {
+        rodadas = (await api('mudanca/historico')).rodadas;
+    } catch (e) {
+        aviso(`Não consegui carregar o histórico: ${e.message}`);
+        return;
+    }
+    if (!rodadas.length) { aviso('Nada aplicado ainda.'); return; }
+    const numero = (r, grupo) => {
+        const g = GRUPO_HISTORICO[grupo];
+        const n = g.resultados.reduce((t, x) => t + (r.contagem[x] || 0), 0);
+        return n ? `<button type="button" data-rodada="${esc(r.chave)}" data-grupo="${grupo}" aria-haspopup="dialog" class="tabular-nums font-semibold cursor-help ${g.cor}">${n.toLocaleString('pt-BR')} <span class="font-normal text-gray-400" aria-hidden="true">ⓘ</span></button>`
+            : '<span class="text-gray-600">0</span>';
+    };
+    const baixar = (url, texto, titulo) => url
+        ? `<a href="${url}" title="${titulo}" class="${CLASSE_BOTAO_HISTORICO}">⬇️ ${texto}</a>`
+        : `<span title="O arquivo não está mais no servidor" class="${CLASSE_BOTAO_HISTORICO} opacity-40 cursor-not-allowed">⬇️ ${texto}</span>`;
+    corpo.innerHTML = rodadas.map(r => `<tr class="border-t border-gray-700/60">
+        <td class="py-2 pr-3 whitespace-nowrap tabular-nums text-gray-100">${quando(r.aplicado)}</td>
+        <td class="py-2 px-2 sm:px-3">${esc(nomeConta(r))}</td>
+        ${Object.keys(GRUPO_HISTORICO).map(g => `<td class="py-2 px-2 sm:px-3 text-right whitespace-nowrap">${numero(r, g)}</td>`).join('')}
+        <td class="py-2 pl-2 sm:pl-3"><div class="flex justify-end gap-2">
+            ${baixar(r.antes && urlPlanilha('mudanca', r.antes), 'Antes', 'Planilha original, como o site gerou')}
+            ${baixar(r.depois && `/ferramentas/arquivos/mudanca/depois/${encodeURIComponent(r.chave)}`, 'Depois', 'Planilha editada que você enviou')}
+        </div></td>
+    </tr>`).join('');
+}
+
+const CLASSE_BOTAO_HISTORICO = 'inline-block bg-gray-900 border border-gray-700 text-gray-200 font-semibold py-1 px-3 rounded-lg text-xs whitespace-nowrap hover:border-blue-500';
+
+function fecharDetalhe() {
+    clearTimeout(detalhe.abrir);
+    clearTimeout(detalhe.fechar);
+    detalhe.alvo = null;
+    detalhe.fixo = false;
+    $('#detalheHistorico').classList.add('hidden');
+}
+
+// Ao lado do número, do lado que tiver mais espaço, sem sair da tela
+function posicionarDetalhe() {
+    const caixa = $('#detalheHistorico');
+    const r = detalhe.alvo.getBoundingClientRect();
+    const abaixo = innerHeight - r.bottom - 14, acima = r.top - 14;
+    const embaixo = abaixo >= Math.min(320, acima);
+    caixa.style.width = `${Math.min(520, innerWidth - 16)}px`;
+    caixa.style.maxHeight = `${Math.min(420, embaixo ? abaixo : acima)}px`;
+    caixa.style.left = `${Math.max(8, Math.min(r.right - caixa.offsetWidth, innerWidth - caixa.offsetWidth - 8))}px`;
+    // presa pela borda perto do número: se a caixa crescer, não cobre ele
+    caixa.style.top = embaixo ? `${r.bottom + 6}px` : 'auto';
+    caixa.style.bottom = embaixo ? 'auto' : `${innerHeight - r.top + 6}px`;
+}
+
+async function abrirDetalhe(botao) {
+    clearTimeout(detalhe.fechar);
+    if (detalhe.alvo === botao) return;
+    detalhe.alvo = botao;
+    detalhe.fixo = false;
+    const { rodada, grupo } = botao.dataset;
+    const caixa = $('#detalheHistorico');
+    const mostrar = html => {
+        caixa.innerHTML = html;
+        caixa.classList.remove('hidden');
+        caixa.scrollTop = 0;
+        posicionarDetalhe();
+    };
+    if (!detalhe.rodadas.has(rodada)) {
+        mostrar('<p class="text-gray-400">Carregando...</p>');
+        try {
+            detalhe.rodadas.set(rodada, (await api(`mudanca/historico/${encodeURIComponent(rodada)}`)).mudancas);
+        } catch (e) {
+            if (detalhe.alvo === botao) mostrar(`<p class="text-red-300">${esc(e.message)}</p>`);
+            return;
+        }
+        if (detalhe.alvo !== botao) return;  // o mouse já saiu ou foi para outro número
+    }
+    const g = GRUPO_HISTORICO[grupo];
+    const muds = detalhe.rodadas.get(rodada).filter(m => g.resultados.includes(m.resultado));
+    const campos = Object.entries(CAMPO_MUDANCA).map(([c, nome]) => [muds.filter(m => m.campo === c).length, nome.toLowerCase()]).filter(([n]) => n);
+    const titulo = grupo === 'erro' ? g.nome : g.nome + (muds.length > 1 ? 's' : '');
+    mostrar(`<p class="font-semibold text-gray-100">${muds.length.toLocaleString('pt-BR')} ${titulo} <span class="font-normal text-gray-400">(${campos.map(([n, nome]) => `${n} ${nome}`).join(' · ')})</span></p>
+        <p class="text-xs text-gray-400 mb-2 empty:hidden">${resumoPrecos(muds)}</p>
+        ${muds.map(m => `<div class="border-t border-gray-700/60 py-1.5">
+            <div class="flex justify-between gap-3">
+                <div class="min-w-0"><div class="font-semibold text-gray-100 break-words">${esc(m.sku || '(sem SKU)')}</div><div class="text-xs">${m.nivel === 'anuncio' ? codigoAnuncio(m.id) : `<span class="text-gray-400">${esc(m.id)}</span>`}</div></div>
+                <div class="text-right tabular-nums shrink-0"><span class="text-gray-500 text-xs">${CAMPO_MUDANCA[m.campo]}</span> <span class="text-gray-400">${valorMudanca(m.campo, m.antes)}</span> → <span class="text-gray-100">${valorMudanca(m.campo, m.depois)}</span>${m.campo === 'preco' ? (d => `<div class="text-xs ${corDelta(d.rs)}">${pctTexto(d.pct)} · ${rsTexto(d.rs)}</div>`)(deltaPreco(m)) : ''}</div>
+            </div>
+            ${m.motivo ? `<div class="text-xs text-amber-300 mt-0.5 break-words">${esc(m.motivo)}</div>` : ''}
+        </div>`).join('')}`);
+}
+
+function iniciarHistorico() {
+    const caixa = $('#detalheHistorico');
+    const numero = e => e.target.closest?.('[data-rodada]');
+    const sair = () => { clearTimeout(detalhe.abrir); clearTimeout(detalhe.fechar); if (!detalhe.fixo) detalhe.fechar = setTimeout(fecharDetalhe, 250); };  // tempo de levar o mouse até a caixa
+    const tabela = $('#tabelaHistorico');
+    tabela.addEventListener('mouseover', e => {
+        const b = numero(e);
+        if (!b) return;
+        clearTimeout(detalhe.fechar);
+        clearTimeout(detalhe.abrir);
+        detalhe.abrir = setTimeout(() => abrirDetalhe(b), 120);
+    });
+    tabela.addEventListener('mouseout', e => { if (numero(e)) sair(); });
+    tabela.addEventListener('focusin', e => { if (numero(e)) abrirDetalhe(numero(e)); });
+    tabela.addEventListener('click', e => {  // clique ou toque: fica aberta até clicar fora ou Esc
+        if (!numero(e)) return;
+        abrirDetalhe(numero(e));
+        detalhe.fixo = true;
+    });
+    caixa.addEventListener('mouseenter', () => clearTimeout(detalhe.fechar));
+    caixa.addEventListener('mouseleave', sair);
+    document.addEventListener('click', e => { if (detalhe.alvo && !numero(e) && !caixa.contains(e.target)) fecharDetalhe(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharDetalhe(); });
+    addEventListener('scroll', e => {  // rolou a página: a caixa acompanha o número e fecha quando ele sai da tela
+        if (!detalhe.alvo || caixa.contains(e.target)) return;
+        const r = detalhe.alvo.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > innerHeight) fecharDetalhe();
+        else posicionarDetalhe();
+    }, true);
+    addEventListener('resize', fecharDetalhe);
+}
+
 // Anotações sobre os SKUs: salvam sozinhas pouco depois de parar de digitar (e ao sair do campo ou da página)
 const anotacoes = { salvo: '', timer: null, salvando: null };
 
@@ -214,6 +352,7 @@ FERRAMENTAS.aoTerminar =async tipo => {
     $('#btnMudancaBaixar').addEventListener('click', baixarMudanca);
     $('#formMudanca').addEventListener('submit', enviarMudanca);
     $('#btnMudancaAplicar').addEventListener('click', aplicarMudanca);
+    iniciarHistorico();
     iniciarAnotacoes();  // não depende do token do ML
     if (!await iniciarFerramentas()) return;
     await carregarMudanca();

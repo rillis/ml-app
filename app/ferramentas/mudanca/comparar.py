@@ -10,6 +10,7 @@ sem ID e o que não vale para aquela linha (vira aviso). Valor inválido numa co
 import argparse
 import json
 import re
+from pathlib import Path
 
 from openpyxl import load_workbook
 
@@ -151,6 +152,7 @@ def comparar(arq):
                                  'antes': p['prazo'], 'depois': pz, 'anuncios': p['anuncios']})
 
     plano = {'id': id_, 'criado': agora(), 'download': r['gerado'], 'filtros': r['filtros'], 'planilha': r['planilha'],
+             'recebida': Path(arq).name,
              'conta': conta_de(r), 'conta_rotulo': r.get('conta_rotulo') or conta_de(r), 'user_id': r.get('user_id'),
              'mudancas': mudancas, 'erros': erros, 'avisos': avisos,
              'contagem': {c: sum(m['campo'] == c for m in mudancas) for c in ('preco', 'status', 'sku', 'estoque_local', 'prazo')}}

@@ -20,6 +20,7 @@ from tqdm import tqdm
 from app.ferramentas.comum import ml
 from app.ferramentas.comum.ml import sku_de
 from app.ferramentas.mudanca import DADOS, agora, conferir_conta, conta_de, gravar_json, ler_itens, ler_json, prazo_de
+from app.ferramentas.mudanca.historico import guardar_anterior
 
 CAMPOS = 'id,status,price,attributes,sale_terms,user_product_id,catalog_listing,available_quantity'
 log = logging.getLogger('mudanca')
@@ -37,12 +38,14 @@ def aplicar(c, id_):
     muds = plano['mudancas']
     if not muds:
         raise SystemExit('O plano não tem mudanças')
+    guardar_anterior(id_)
     for m in muds:
         m.update(resultado='pendente', motivo='')
 
     def salvar():
         cont = {r: sum(m['resultado'] == r for m in muds) for r in ('ok', 'pulado', 'erro', 'conferir', 'enviado', 'pendente')}
-        res = {'id': id_, 'aplicado': agora(), 'conta': conta_de(plano), 'conta_rotulo': plano.get('conta_rotulo'), 'contagem': cont, 'mudancas': muds, 'requisicoes': c.contagem['requisicoes']}
+        res = {'id': id_, 'aplicado': agora(), 'conta': conta_de(plano), 'conta_rotulo': plano.get('conta_rotulo'),
+               'planilha': plano.get('planilha'), 'recebida': plano.get('recebida'), 'contagem': cont, 'mudancas': muds, 'requisicoes': c.contagem['requisicoes']}
         gravar_json(DADOS / f'resultado-{id_}.json', res)
         gravar_json(DADOS / 'ultimo-resultado.json', res)
         return cont
