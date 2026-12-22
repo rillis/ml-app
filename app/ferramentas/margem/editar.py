@@ -19,13 +19,8 @@ HISTORICO = BASE / 'data' / 'edicoes-manuais.json'
 CAMPOS = ('preco', 'taxa', 'adc', 'frete')
 
 
-def editar(item, novos):
-    path = DADOS / 'margem.db'
-    if not path.exists():
-        raise SystemExit('Ainda não há uma busca: use "Atualizar margens" primeiro.')
-    db = abrir_db(path)
-    if meta(db, 'concluida') != '1':
-        raise SystemExit('A última busca parou no meio: continue ela antes de editar.')
+def gravar(db, item, novos, origem=None):
+    """Troca os valores do anúncio no banco (sem commit) e devolve o registro para o histórico."""
     row = db.execute('SELECT id, sku, preco, taxa, adc, frete, ok FROM itens WHERE id=?', (item,)).fetchone()
     if not row or not row['ok']:
         raise SystemExit(f'{item} não está na última busca: use "Só alguns" com ele antes.')
@@ -35,17 +30,32 @@ def editar(item, novos):
         raise SystemExit('Nada mudou.')
     db.execute('UPDATE itens SET preco=?, taxa=?, adc=?, frete=?, atualizado=? WHERE id=?',
                (depois['preco'], depois['taxa'], depois['adc'], depois['frete'], agora(), item))
-    db.commit()
     mudou = ', '.join(f'{k} {antes[k]:g} → {depois[k]:g}' for k in CAMPOS if antes[k] != depois[k])
     print(f'{item} {row["sku"] or ""}: {mudou}  (tarifa em %)')
+    registro = {'quando': agora(), 'item': item, 'sku': row['sku'], 'antes': antes, 'depois': depois}
+    return {**registro, 'origem': origem} if origem else registro
 
+
+def anotar(registros):
+    """Guarda as edições no histórico, as mais novas primeiro."""
     try:
         hist = json.loads(HISTORICO.read_text(encoding='utf-8'))
     except (FileNotFoundError, ValueError):
         hist = []
-    hist.insert(0, {'quando': agora(), 'item': item, 'sku': row['sku'], 'antes': antes, 'depois': depois})
     HISTORICO.parent.mkdir(parents=True, exist_ok=True)
-    HISTORICO.write_text(json.dumps(hist[:500], ensure_ascii=False, indent=1), encoding='utf-8')
+    HISTORICO.write_text(json.dumps((registros + hist)[:5000], ensure_ascii=False, indent=1), encoding='utf-8')
+
+
+def editar(item, novos):
+    path = DADOS / 'margem.db'
+    if not path.exists():
+        raise SystemExit('Ainda não há uma busca: use "Atualizar margens" primeiro.')
+    db = abrir_db(path)
+    if meta(db, 'concluida') != '1':
+        raise SystemExit('A última busca parou no meio: continue ela antes de editar.')
+    registro = gravar(db, item, novos)
+    db.commit()
+    anotar([registro])
     exportar(db, 'margem')
 
 

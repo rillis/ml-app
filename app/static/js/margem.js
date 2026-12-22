@@ -301,6 +301,59 @@ async function salvarEdicao(e) {
     iniciarJob(dados);
 }
 
+// ----- importação do CSV da extensão: mostra as diferenças e, confirmando, grava como edição à mão
+
+let importacao = null;
+
+async function enviarCsv(input) {
+    const arquivo = input.files[0];
+    input.value = '';  // escolher o mesmo arquivo de novo também dispara
+    if (!arquivo) return;
+    const dados = new FormData();
+    dados.append('arquivo', arquivo);
+    $('#btnImportar').disabled = true;
+    try {
+        importacao = await api('margem/importar', { method: 'POST', body: dados });
+    } catch (e) {
+        ML.toast(e.message, 'erro');
+        return;
+    } finally {
+        $('#btnImportar').disabled = jobRodando;
+    }
+    mostrarImportacao(arquivo.name);
+}
+
+function mostrarImportacao(nome) {
+    const r = importacao, n = r.mudancas.length;
+    $('#importarSub').textContent = `${nome} · ${r.total} anúncios no CSV · ` + (n ? `${n} com diferença` : 'nenhuma diferença');
+    const porCodigo = new Map((margem?.linhas || []).map(l => [l.codigo, l]));
+    const margemCom = (v, l) => l?.custo_desc == null || l.so_gratis ? null : (v.preco * (1 - v.taxa / 100) - v.frete - v.adc - l.custo_desc) / v.preco;
+    const celula = (m, k, formato) => Math.abs(m.antes[k] - m.depois[k]) < 0.00001
+        ? `<td class="py-2 px-2 text-right text-gray-500">${formato(m.depois[k])}</td>`
+        : `<td class="py-2 px-2 text-right"><span class="text-gray-500 line-through">${formato(m.antes[k])}</span><br><strong class="text-amber-200">${formato(m.depois[k])}</strong></td>`;
+    const taxa = v => numBR(v) + '%';
+    const linhas = r.mudancas.map(m => {
+        const l = porCodigo.get(m.item);
+        return `<tr class="border-t border-gray-700 align-top">
+            <td class="py-2 pr-2"><strong class="text-gray-100">${esc(m.sku || '(sem SKU)')}</strong><br><span class="text-xs">${codigoAnuncio(m.item)}</span></td>
+            ${celula(m, 'preco', brl)}${celula(m, 'taxa', taxa)}${celula(m, 'frete', brl)}${celula(m, 'adc', brl)}
+            <td class="py-2 pl-2 text-right whitespace-nowrap"><span class="text-gray-500">${pct(margemCom(m.antes, l), 2)}</span><br>${pct(margemCom(m.depois, l), 2)}</td></tr>`;
+    }).join('');
+    const aviso = (titulo, itens) => itens.length ? `<details class="mt-3 text-sm text-amber-300"><summary class="cursor-pointer">${titulo}</summary><p class="mt-1 text-xs text-gray-400 break-words">${itens.map(esc).join('<br>')}</p></details>` : '';
+    $('#importarCorpo').innerHTML = (n ? `<table class="w-full min-w-[36rem] text-sm tabular-nums"><thead class="text-xs uppercase text-gray-400"><tr>
+            <th class="text-left pb-2">Anúncio</th><th class="text-right pb-2 px-2">Preço</th><th class="text-right pb-2 px-2">Tarifa</th><th class="text-right pb-2 px-2">Frete</th><th class="text-right pb-2 px-2">Adc</th><th class="text-right pb-2 pl-2">Margem</th></tr></thead><tbody>${linhas}</tbody></table>`
+        : '<p class="text-sm text-emerald-300">A última busca já está igual ao CSV.</p>')
+        + aviso(`${r.fora.length} do CSV fora da última busca (não importados: use Só alguns com eles antes)`, r.fora)
+        + aviso(`${r.problemas.length} com valor faltando ou inválido (esse valor fica como está)`, r.problemas.map(p => `${p.codigo}: ${p.motivo}`))
+        + (r.sem_csv ? `<p class="mt-3 text-sm text-gray-400">${r.sem_csv} da última busca não estão no CSV e ficam como estão.</p>` : '');
+    const b = $('#btnImportarAplicar');
+    b.textContent = `Aplicar ${n} e recalcular`;
+    b.classList.toggle('hidden', !n);
+    $('#btnImportarCancelar').textContent = n ? 'Cancelar' : 'Fechar';
+    abrirModal('#modalImportar');
+    (n ? b : $('#btnImportarCancelar')).focus();
+}
+
 // ===================================================================== engrenagem: tabelas e requisições por segundo
 
 async function carregarTabelas() {
@@ -440,7 +493,7 @@ function ligarEventos() {
     $$('[data-ajustes]').forEach(b => b.addEventListener('click', abrirAjustes));
     $$('#modalAjustes [data-fechar]').forEach(b => b.addEventListener('click', () => fecharModal('#modalAjustes')));
     $('#modalAjustes').addEventListener('mousedown', e => { if (e.target.id === 'modalAjustes') fecharModal('#modalAjustes'); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { fecharModal('#modalAjustes'); fecharModal('#modalEditar'); } });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { fecharModal('#modalAjustes'); fecharModal('#modalEditar'); fecharModal('#modalImportar'); } });
 
     $('#btnAtualizar').addEventListener('click', atualizarMargens);
     $('#btnRecalcular').addEventListener('click', () => iniciarJob({ tipo: 'recalcular' }));
@@ -454,6 +507,10 @@ function ligarEventos() {
     });
     $('#btnMetasCancelar').addEventListener('click', () => $('#formMetas').classList.add('hidden'));
     $('#formSimular').addEventListener('submit', e => { e.preventDefault(); simular(); });
+    $('#btnImportar').addEventListener('click', () => $('#arquivoImportar').click());
+    $('#arquivoImportar').addEventListener('change', e => enviarCsv(e.target));
+    $('#btnImportarCancelar').addEventListener('click', () => fecharModal('#modalImportar'));
+    $('#btnImportarAplicar').addEventListener('click', () => { fecharModal('#modalImportar'); iniciarJob({ tipo: 'importar', id: importacao.id }); });
     $('#btnEditarCancelar').addEventListener('click', () => fecharModal('#modalEditar'));
     $('#formEditar').addEventListener('submit', salvarEdicao);
     ['#editarPreco', '#editarTaxa', '#editarFrete', '#editarAdc'].forEach(s => $(s).addEventListener('input', previaEdicao));

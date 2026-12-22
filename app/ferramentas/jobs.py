@@ -90,6 +90,9 @@ def _passos(tipo, opcoes):
                 args += [f'--{k}', str(opcoes[k])]
         return [('Gravando a edição na última busca', lambda: args),
                 ('Calculando custo e margem', lambda: ['-m', 'app.ferramentas.margem.custo'])]
+    if tipo == 'importar':  # CSV da extensão: grava as diferenças como edições à mão
+        return [('Gravando os valores do CSV na última busca', lambda: ['-m', 'app.ferramentas.margem.importar', '--id', opcoes['id']]),
+                ('Calculando custo e margem', lambda: ['-m', 'app.ferramentas.margem.custo'])]
     if tipo == 'pares':
         extra = ['--ids', opcoes['ids']] if opcoes.get('ids') else []
         return [('Procurando anúncios sem a outra opção de venda', lambda: ['-m', 'app.ferramentas.clonar.pares', *extra])]

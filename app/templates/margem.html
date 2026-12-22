@@ -35,6 +35,8 @@
                     <div class="flex flex-wrap gap-2">
                         <button id="btnAtualizar" type="button" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job" title="Busca todos os anúncios no ML e gera a planilha">🔄 Atualizar margens</button>
                         <button id="btnParcial" type="button" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" title="Busca de novo só os anúncios que você escolher">📝 Só alguns</button>
+                        <button id="btnImportar" type="button" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job" title="Lê o CSV da extensão do Chrome e mostra o que muda antes de gravar">📥 Importar CSV</button>
+                        <input id="arquivoImportar" type="file" accept=".csv" class="hidden" aria-label="CSV da extensão">
                         <button id="btnRecalcular" type="button" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job" title="Gera a planilha de novo com a última busca, sem chamar o ML">🧮 Recalcular</button>
                         <button id="btnMetas" type="button" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">🎯 Margem alvo</button>
                     </div>
@@ -205,6 +207,21 @@
                     <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job">Salvar e recalcular</button>
                 </div>
             </form>
+        </div>
+
+
+        <!-- Importação do CSV da extensão: as diferenças para a última busca, antes de gravar -->
+        <div id="modalImportar" class="hidden fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm justify-center items-center p-4">
+            <div role="dialog" aria-modal="true" aria-labelledby="importarTitulo" class="bg-gray-800 border border-gray-700 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col p-5 sm:p-6">
+                <h2 id="importarTitulo" class="text-xl font-bold">Importar CSV</h2>
+                <p id="importarSub" class="text-sm text-gray-400 mt-1 break-words"></p>
+                <div id="importarCorpo" class="mt-4 overflow-auto min-h-0"></div>
+                <p class="text-xs text-gray-500 mt-3">Os valores do CSV substituem os da última busca, inclusive os editados à mão. Não altera nada no ML. O próximo Atualizar margens busca de novo no ML e desfaz.</p>
+                <div class="flex flex-wrap justify-end gap-3 mt-4">
+                    <button type="button" id="btnImportarCancelar" class="bg-gray-900 hover:bg-gray-700 border border-gray-700 hover:border-blue-500 text-gray-200 hover:text-blue-300 font-semibold py-2 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">Cancelar</button>
+                    <button type="button" id="btnImportarAplicar" class="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap job"></button>
+                </div>
+            </div>
         </div>
 
 
